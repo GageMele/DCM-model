@@ -28,5 +28,10 @@
 | Test depth as independent bins ("histogram" models) at 5 m and 1 m | Gage's request, 9 Nov | Done; not better than smooths on unseen dates |
 | Gaussian versions of the lognormal models | Gage's request, 9 Nov | Done (round3); Gaussian trails lognormal everywhere |
 | Wait for running tests before queueing more | Gage, 12 Nov | Current |
+| No 5 m bins for final models; new formulas on 10–30%, top models on a large fraction | Gage, 22 Nov | Current |
+| Test other likelihood families (not Poisson: continuous response) | Gage, 25 Nov; family20 | Done: Student-t on log(ratio) best |
+| Student-t + date slope + sigma by depth below MLD as the brms reference | combo20: −5,369 / −6,249 | Current reference (2 Dec) |
+| Test a per-cast random effect | More data scored worse in every model; Gage chose the 3-fit test on 2 Dec | Running (cast20) |
+| **Restart from basics: depth-only base, one ingredient at a time, mgcv vs brms** | Gage, 2 Dec: "start this project again from near scratch … without a bunch of fluff" | **Adopted 2 Dec 2026** |
 
 This record reflects decisions and constraints evidenced in the project history. Proposed future work is not a claim that new jobs were submitted.

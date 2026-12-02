@@ -1,5 +1,21 @@
 # Current best model setups
 
+## Update, 2 December 2026
+
+The best brms model is now **Student-t on log(ratio) + date slope + sigma by depth below the MLD** (combo20 1/2). It scores −5,369 on seen dates (RMSE 1.318, cov90 0.852) and −6,249 on unseen dates (RMSE 1.809), with no divergences. The fit takes about 35 h at 20%.
+
+```r
+log_ratio <- log(pmax(chl_norm + 1, 0.01))
+bf(log_ratio ~ 1 + Region + distance_z + s(depth_mld_half, by = Region, bs = "cr", k = 7) +
+     (1 + depth_hm | Ocean:Region:date) + (1 | Ocean:Region:enso),
+   sigma ~ 0 + Region + s(depth_mld, by = Ocean, bs = "cr", k = 5),   # depth_mld = depth - MLD
+   family = student())
+```
+
+It has two known problems. Its 90% intervals are too narrow, and more training data makes it score worse (−6,110 at 40%). The likely cause is the missing per-cast random effect, which cast20 is testing. On 2 December the project moved to a [back-to-basics rebuild](RESTART_FROM_BASICS.md), so treat this model as the reference to beat, not the final choice. Evidence: [results/20261202](../results/20261202/README.md).
+
+---
+
 **As of 15 November 2026.** This page names the setups to start from and gives their exact formulas. The evidence is in [results/20261115](../results/20261115/README.md) and [results/20261109](../results/20261109/README.md); the full history is in [RESULTS_AND_INTERPRETATION.md](RESULTS_AND_INTERPRETATION.md).
 
 No final production model has been chosen. The rankings below come from one 20% training fraction, one primary split and one date-blocked split, with no standard errors on elpd yet.

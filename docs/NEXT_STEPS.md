@@ -1,5 +1,19 @@
 # Next logical steps
 
+## Recommended order (2 December 2026)
+
+1. **Run the back-to-basics ladder** (`19_basics_ladder.sh`, one 2-day job; see [RESTART_FROM_BASICS.md](RESTART_FROM_BASICS.md)). Read steps A–C first: they show the depth-only base, what geography adds, and what the date and cast random effects add.
+2. **Collect cast20 and the 75% Student-t fit (tlarge case 2).** They test whether a per-cast random effect fixes the coverage and the "more data scores worse" problem in brms.
+3. **Decide the base structure** from the ladder:
+   - the random effects (date, cast, ENSO);
+   - whether Region is fixed or random;
+   - which covariates stay (distance, MLD, temperature, temperature drop);
+   - whether mgcv is enough.
+4. **Add standard errors before ranking close models:** paired per-cast elpd differences from `results/casts/*.csv`, bootstrapped over dates.
+5. **Then grow the model upwards** from that base, at 75–100% of the casts, and define a fresh untouched grouped test set for the final claim.
+
+---
+
 **Updated 15 November 2026.** The full menu of untried ideas is in [TRIED_AND_UNTRIED.md](TRIED_AND_UNTRIED.md). The ranked list below is the recommended order. The 25 October list follows it for history; its items 1–2 (finish the existing campaign and rebuild the all-model comparison) remain open for shape150.
 
 ## Recommended order (15 November 2026)

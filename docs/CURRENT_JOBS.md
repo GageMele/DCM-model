@@ -1,5 +1,16 @@
 # Ibex jobs: verified capture and historical inventory
 
+## Status on 2 December 2026
+
+| Experiment | State |
+|---|---|
+| large75 | All 31 checked |
+| family20, slope75, combo20 | Complete |
+| tlarge | Case 1 (40%) checked; **case 2 (Student-t at 75%) fitting**, about 2 days in, 14-day limit |
+| cast20 | **3 fits queued/running**, controller 56912686 |
+| shape150 | Closed 22 Nov (all unfinished fits were timeouts) |
+| basics ladder | Delivered; to be submitted with `19_basics_ladder.sh` |
+
 ## Status on 15 November 2026 (from `08_status_all.sh` output that Gage pasted)
 
 | Experiment | State |

@@ -2,12 +2,17 @@
 
 This repository is the scientific and operational handover for Gage Mele's DCM modelling project at KAUST. It documents the question, original analyses, every recovered test campaign, the available results, and the Ibex system used to run them.
 
-**Handover updated: 15 November 2026. Latest scientific evidence: 15 November 2026** (next150, round3 and bins1m campaigns, plus posterior predictive plots of the top setups). The previous handover was dated 27 October 2026; everything from it is kept below and in the dated folders.
+**Handover updated: 2 December 2026. Latest scientific evidence: 2 December 2026** (large75, family20, slope75, combo20 and tlarge campaigns). The earlier handovers, dated 27 October and 15 November 2026, are kept below and in the dated folders.
 
-**Current best setup:** a **lognormal half-shift model** on `ratio = chl_norm + 1`, with regional `s(depth − 0.5·MLD, by = Region, k = 7)`, distance, nested date and ENSO intercepts, and `sigma ~ 0 + Region`. It has the best held-out score on dates the model never saw. The **lognormal Gaussian-peak profile** model is best on sampled dates and the most interpretable, but its unseen-date fit has not converged yet. See [current best models](docs/BEST_MODELS.md) and [what has been tried and what has not](docs/TRIED_AND_UNTRIED.md).
+**Direction from 2 December 2026: restart from basics.** The brms models had become complex and slow, and more training data made every one of them score worse. That points to a basic misspecification: the rows within a cast are treated as independent. Gage decided to rebuild from a depth-only base model, adding one ingredient at a time, and to test whether a fast frequentist GAMM (mgcv) does as well as brms. Read [RESTART_FROM_BASICS.md](docs/RESTART_FROM_BASICS.md) and the [model ladder package](DCM_basics/README.md).
+
+**Best brms model so far (2 December):** **Student-t on log(chl_norm + 1)** with regional `s(depth − 0.5·MLD)`, distance, a date offset and depth slope, ENSO, and sigma by depth below the MLD (combo20 case 1/2). Its held-out elpd is −5,369 on seen dates and −6,249 on unseen dates, against −11,554 / −14,573 for the 15 November default. Its 90% intervals are still too narrow (0.85). A version with per-cast random effects (cast20) is running. See [results/20261202](results/20261202/README.md).
+
+**Best setup as of 15 November (superseded):** a **lognormal half-shift model** on `ratio = chl_norm + 1`, with regional `s(depth − 0.5·MLD, by = Region, k = 7)`, distance, nested date and ENSO intercepts, and `sigma ~ 0 + Region`. It has the best held-out score on dates the model never saw. The **lognormal Gaussian-peak profile** model is best on sampled dates and the most interpretable, but its unseen-date fit has not converged yet. See [current best models](docs/BEST_MODELS.md) and [what has been tried and what has not](docs/TRIED_AND_UNTRIED.md).
 
 ## Start here
 
+0. **[Restart from basics](docs/RESTART_FROM_BASICS.md) (2 December 2026): the current plan.** Results that led to it: [results/20261202](results/20261202/README.md).
 1. [New researcher handover](docs/START_HERE.md): what to read, what to obtain, and the first safe commands.
 2. [Current best models](docs/BEST_MODELS.md) and [tried vs untried](docs/TRIED_AND_UNTRIED.md): the short answer to "where are we".
 3. [Scientific background](docs/SCIENTIFIC_BACKGROUND.md): what is being predicted and why MLD matters.
@@ -46,6 +51,8 @@ The previous working configuration, regional MLD-varying Gaussian (shape150 34/1
 
 ## Available evidence
 
+- [2 December results: families, date slope, sigma by depth, 40–75% scale-ups](results/20261202/README.md)
+- [Scale-up campaigns 22 Nov–2 Dec](DCM_Ibex_scaleup_nov22_dec02/README.md), [back-to-basics ladder](DCM_basics/README.md) and [run log, 15 Nov–2 Dec](operations/RUN_LOG_20261115_20261202.md)
 - [15 November review: ranking, plots, peak-profile posterior](results/20261115/README.md)
 - [9 November next150 results](results/20261109/README.md)
 - [next150](DCM_Ibex_next150/README.md), [round3](DCM_Ibex_round3/README.md), [bins1m](DCM_Ibex_bins1m/README.md) and [plotting](DCM_Ibex_plots_top5/README.md) packages
@@ -67,7 +74,7 @@ These repeatedly inspected validation and reserve cohorts are development sets. 
 
 ## Repository layout and execution boundary
 
-`DCM_Ibex_*` directories preserve delivered workflow/campaign packages. Their local README, PLAN and case tables are part of the methods record. The root launchers are historical deployment artifacts. **Some submit many expensive jobs when executed.** The same holds for the installers `04`–`07` in the newer packages, which create a new experiment and submit its controller. `09_plot_top5.sh` submits only read-only plotting jobs, and the helper scripts in `operations/scripts/` are read-only except `03_restart_checks_only.sh`. Cloning or reading this repository starts no work.
+`DCM_Ibex_*` directories preserve delivered workflow/campaign packages. Their local README, PLAN and case tables are part of the methods record. The root launchers are historical deployment artifacts. **Some submit many expensive jobs when executed.** The same holds for the installers `04`–`07` in the newer packages, which create a new experiment and submit its controller. The installers `12` and `14`–`18` in [DCM_Ibex_scaleup_nov22_dec02](DCM_Ibex_scaleup_nov22_dec02/) also submit fits, and so does `19_basics_ladder.sh` (one 2-day job). `09_plot_top5.sh` submits only read-only plotting jobs, and the helper scripts in `operations/scripts/` are read-only except `03_restart_checks_only.sh`. Cloning or reading this repository starts no work.
 
 `evidence/` preserves selected actual cluster outputs. `results/` preserves dated reviews. `archive/` holds original notebooks, analysis and package-building provenance. `provenance/` records source paths and checksums.
 

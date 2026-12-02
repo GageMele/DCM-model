@@ -1,5 +1,22 @@
 # What has been tried, and what has not
 
+## Added 2 December 2026
+
+| Idea | Where | Result | Verdict |
+|---|---|---|---|
+| **Student-t on log(ratio)** | family20 1–2; combo20 1–2 | Best family: +1,700 seen elpd over lognormal alone, +2,600 combined with slope + sigma | **Adopt** (brms reference) |
+| Gamma (log link) on ratio | family20 3–4; combo20 3–4 | Second best | Rejected in favour of Student-t |
+| Skew-normal on log(ratio) | family20 5–6 | No gain over lognormal | Rejected |
+| **Date effect with a depth slope** | large75 1/6 | +2,600 seen / +5,000 unseen; worse unseen onset | **Adopt** |
+| Date effect as a 3-term spline curve | large75 2/7 | Seen worse; unseen predictions explode | Rejected |
+| **Sigma by depth below the MLD** | large75 3/8 | +1,000 / +800; best with date slope | **Adopt** |
+| Peak profile, tight priors, unseen dates | large75 10 | R-hat 1.73 | Invalid |
+| 40–75% training for any model | large75, slope75, tlarge | Worse validation elpd than 20% in every model | Diagnosed: rows within a cast treated as independent |
+| Per-cast random offset + depth slope | cast20 | Running | Keep testing |
+| Temperature, temperature drop below surface, raw distance, Region as a random smooth, frequentist GAMM | DCM_basics ladder | Delivered 2 Dec, not yet run | Keep testing |
+
+---
+
 **As of 15 November 2026.** This page is one ledger of every model idea, setting and data choice that was tested, with its verdict, followed by every idea that is still untested. Case IDs are campaign-qualified. Numbers before 27 October come from the [25 October review](../results/20261025/README.md) and [RESULTS_AND_INTERPRETATION.md](RESULTS_AND_INTERPRETATION.md). Later numbers come from [results/20261109](../results/20261109/README.md) and [results/20261115](../results/20261115/README.md).
 
 Verdicts: **Adopt** = part of the current best setup. **Keep testing** = promising but unresolved. **Rejected** = tested, no gain or worse. **Invalid** = runs that did not converge or had bugs, so no conclusion.
