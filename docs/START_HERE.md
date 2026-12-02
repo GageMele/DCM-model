@@ -20,6 +20,10 @@ The authoritative configuration hierarchy is:
 
 A planned case is not proof of an accepted Slurm submission. A completed fitting job is not proof of completed checking. A completed check is not proof of diagnostic validity. A low RMSE is not proof of good onset/uncertainty/generalization.
 
+## Where we are (2 December 2026)
+
+The project is restarting from basics. Read [RESTART_FROM_BASICS.md](RESTART_FROM_BASICS.md) and the [2 December results](../results/20261202/README.md) first. The sections below describe the state on 15 November.
+
 ## Where we left off (15 November 2026)
 
 Read [BEST_MODELS.md](BEST_MODELS.md) and [TRIED_AND_UNTRIED.md](TRIED_AND_UNTRIED.md) first. Then read the [15 November review](../results/20261115/README.md).

@@ -95,6 +95,21 @@ On 15 Nov, posterior plots of the five best setups were made with [DCM_Ibex_plot
 
 The step-by-step record, including the commands and outputs Gage pasted back, is the [run log](../operations/RUN_LOG_20261027_20261115.md).
 
+## Campaigns 22 November – 2 December 2026
+
+| Campaign | Cases | Purpose | Outcome |
+|---|---:|---|---|
+| shape150 wrap-up | – | Close out shape150 | All 73 unfinished fits were 7-day timeouts; 7 finished 75% fits checked; 13 never-submitted fits deferred |
+| large75 | 31 | 20% calibration of new structure, rescoring of shape150 75% fits, 40/50/75% fits of the top setups | Date slope + sigma by depth below MLD best; more data never helped |
+| family20 | 6 | Student-t, gamma, skew-normal likelihoods | Student-t on log(ratio) best |
+| slope75 | 1 | Lognormal + slope + sigma at 75% | −8,397, worse than at 20% |
+| combo20 | 4 | Student-t / gamma × slope + sigma, seen and unseen | Student-t: −5,369 / −6,249, the new brms best |
+| tlarge | 2 | Student-t best at 40% and 75% | 40%: −6,110 (worse than 20%); 75% still fitting on 2 Dec |
+| cast20 | 3 | + per-cast offset and depth slope | Running on 2 Dec |
+| basics ladder | 29 models | Restart from a depth-only base in mgcv | Delivered 2 Dec |
+
+Details: [DCM_Ibex_scaleup_nov22_dec02](../DCM_Ibex_scaleup_nov22_dec02/README.md), [results/20261202](../results/20261202/README.md), [run log](../operations/RUN_LOG_20261115_20261202.md).
+
 ## What is next in the historical sequence
 
 *(25 October text, kept for history.)* Collect the existing shape campaign and resolve any check/scheduler failures before adding another broad grid. The current evidence cannot tell us which queued fits completed after October 25.
