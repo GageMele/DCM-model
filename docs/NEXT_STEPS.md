@@ -1,6 +1,17 @@
 # Next logical steps
 
-## Recommended order (2 December 2026)
+## Recommended order (3 December 2026)
+
+Model selection is done: F1 is the final model (see [STATUS_REPORT_20261203.md](STATUS_REPORT_20261203.md)).
+
+1. Make the publication figures from F1: filled probability plots by region, plus observed vs predicted for each threshold.
+2. Add uncertainty bands by simulating from F1's coefficient covariance (no refit).
+3. Cancel the remaining brms jobs (cast20 and tlarge); F1 supersedes the structures they test.
+4. Optional: refit F1's structure in brms on 20% of the data for full Bayesian intervals.
+5. Optional: a scale term for the ordinal model varying by region and depth, to fix the deep > 6× over-prediction in Hawaii and Mariana.
+6. Write the methods text: likelihood, terms, anchoring, holdout design and scores.
+
+## Recommended order (2 December 2026, superseded)
 
 1. **Run the back-to-basics ladder** (`19_basics_ladder.sh`, one 2-day job; see [RESTART_FROM_BASICS.md](RESTART_FROM_BASICS.md)). Read steps A–C first: they show the depth-only base, what geography adds, and what the date and cast random effects add.
 2. **Collect cast20 and the 75% Student-t fit (tlarge case 2).** They test whether a per-cast random effect fixes the coverage and the "more data scores worse" problem in brms.

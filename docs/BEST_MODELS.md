@@ -1,5 +1,24 @@
 # Current best model setups
 
+## Update, 3 December 2026: final model F1 (mgcv, ordinal)
+
+```r
+bam(cat ~ Region + s(depth, by = Region, k = 15, bs = "cr") +
+      s(dT, k = 8, bs = "cr") + ti(depth, dT, k = c(10, 6), bs = "cr") +
+      s(date_f, a10, bs = "re") + s(cast_f, a10, bs = "re"),
+    family = ocat(R = 7), data = primary_p100_all, discrete = TRUE, method = "fREML")
+```
+
+`cat` is the enhancement bin from chl_norm thresholds 0.5, 1, 2, 3, 4, 5; `a10 = pmin(pmax(depth - 10, 0) / 20, 1)` anchors the date and cast offsets at zero at 10 m; `dT` is surface (5–15 m) temperature minus temperature at depth. There is no MLD term.
+
+| Held-out casts (validation / reserve) | Brier P(> 1.5×) | Log score | P(> 1.5×) at 10–20 m (obs 0.012) |
+|---|---|---|---|
+| Q1 (75% fit of F1) | 0.108 / 0.116 | −0.839 / −0.918 | 0.014 |
+| Best Student-t (same terms + slope) | 0.115 / 0.125 | −0.869 / −0.963 | 0.069 |
+| Student-t with depth − MLD/2 | 0.136 / 0.140 | −0.967 / −1.017 | 0.091 |
+
+On unseen dates (13 dates, 117 casts) Q1 scores Brier 0.122. Known flaw: too much > 6× at 120–150 m in Hawaii and Mariana. Full comparison: [STATUS_REPORT_20261203.md](STATUS_REPORT_20261203.md). The brms models below are superseded.
+
 ## Update, 2 December 2026
 
 The best brms model is now **Student-t on log(ratio) + date slope + sigma by depth below the MLD** (combo20 1/2). It scores −5,369 on seen dates (RMSE 1.318, cov90 0.852) and −6,249 on unseen dates (RMSE 1.809), with no divergences. The fit takes about 35 h at 20%.
