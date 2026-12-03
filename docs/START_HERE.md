@@ -1,5 +1,7 @@
 # A new researcher's handover
 
+> **3 December 2026:** a final model (F1, mgcv ordinal) has been selected. Start with the [status report](STATUS_REPORT_20261203.md) and [DCM_mgcv/README.md](../DCM_mgcv/README.md); the text below predates it.
+
 ## What this project is trying to accomplish
 
 Predict the enhancement of chlorophyll with depth relative to each CTD cast's near-surface baseline. Reconstruct the observed profile, including when enhancement begins, how rapidly it increases, and the depth/height of the maximum. Determine whether mixed-layer depth (MLD), distance from shore, and Region explain that vertical structure without making the Bayesian fit impractical.

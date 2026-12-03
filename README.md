@@ -2,6 +2,8 @@
 
 This repository is the scientific and operational handover for Gage Mele's DCM modelling project at KAUST. It documents the question, original analyses, every recovered test campaign, the available results, and the Ibex system used to run them.
 
+**Update, 3 December 2026: a final model.** The mgcv rebuild produced **F1**, an ordinal model of the enhancement bins (1.5×–6× the surface value) with Region depth curves, the temperature drop below the surface (dT), and date and cast offsets anchored at 10 m. It has no MLD term. On held-out casts it scores Brier 0.108 / 0.116 for P(> 1.5×), gets the surface right (0.014 predicted vs 0.012 observed), and fits in about 3 minutes. Read the [status report](docs/STATUS_REPORT_20261203.md), the [mgcv rounds](DCM_mgcv/README.md) and the [final plots](results/20261203/README.md).
+
 **Handover updated: 2 December 2026. Latest scientific evidence: 2 December 2026** (large75, family20, slope75, combo20 and tlarge campaigns). The earlier handovers, dated 27 October and 15 November 2026, are kept below and in the dated folders.
 
 **Direction from 2 December 2026: restart from basics.** The brms models had become complex and slow, and more training data made every one of them score worse. That points to a basic misspecification: the rows within a cast are treated as independent. Gage decided to rebuild from a depth-only base model, adding one ingredient at a time, and to test whether a fast frequentist GAMM (mgcv) does as well as brms. Read [RESTART_FROM_BASICS.md](docs/RESTART_FROM_BASICS.md) and the [model ladder package](DCM_basics/README.md).
