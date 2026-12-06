@@ -16,7 +16,7 @@ This repository is the scientific and operational handover for Gage Mele's DCM m
 
 ## Start here
 
-0. **[Restart from basics](docs/RESTART_FROM_BASICS.md) (2 December 2026): the current plan.** Results that led to it: [results/20261202](results/20261202/README.md).
+0. **[Project review, 6 December 2026](docs/PROJECT_REVIEW_20261206.md): where the project drifted from its goal, the original equation, every formula family, and the six steps back to a DCM enhancement estimate.** Earlier plan: [Restart from basics](docs/RESTART_FROM_BASICS.md) (2 December), with [results/20261202](results/20261202/README.md).
 1. [New researcher handover](docs/START_HERE.md): what to read, what to obtain, and the first safe commands.
 2. [Current best models](docs/BEST_MODELS.md) and [tried vs untried](docs/TRIED_AND_UNTRIED.md): the short answer to "where are we".
 3. [Scientific background](docs/SCIENTIFIC_BACKGROUND.md): what is being predicted and why MLD matters.
