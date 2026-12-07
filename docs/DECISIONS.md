@@ -40,6 +40,6 @@
 | **Continuous response, full posterior, all 1 m depths, no bins** | Gage, 6 Dec 09:09 | **Current requirement** |
 | Response `log(chl / surface)`, spread by Region × depth, AR(1) within cast | mgcv round 12: AR(1) +6,218 / +7,886 elpd; medians within about 10% | Current |
 | Smooth random profile per date and cast (6 bumps) instead of offset + slope | Offset + slope forces the smallest spread at 80 m, where the Red Sea DCM varies most | Testing (mgcv round 14) |
-| **Judge every model first on DCM enhancement (peak ratio, peak depth, width, integrated excess), then on elpd** | Project review, 6 Dec ([PROJECT_REVIEW_20261206](PROJECT_REVIEW_20261206.md)) | **Proposed; estimand to agree with Gage** |
+| **Judge every model first on DCM enhancement (peak ratio, peak depth, width, integrated excess), then on elpd** | Project review, 6 Dec ([PROJECT_REVIEW_20261206](PROJECT_REVIEW_20261206.md)); Gage chose to report all three quantities, 7 Dec | **Adopted 7 Dec 2026** |
 
 This record reflects decisions and constraints evidenced in the project history. Proposed future work is not a claim that new jobs were submitted.
