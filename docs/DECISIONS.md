@@ -33,5 +33,13 @@
 | Student-t + date slope + sigma by depth below MLD as the brms reference | combo20: −5,369 / −6,249 | Current reference (2 Dec) |
 | Test a per-cast random effect | More data scored worse in every model; Gage chose the 3-fit test on 2 Dec | Running (cast20) |
 | **Restart from basics: depth-only base, one ingredient at a time, mgcv vs brms** | Gage, 2 Dec: "start this project again from near scratch … without a bunch of fluff" | **Adopted 2 Dec 2026** |
+| Ordinal model of enhancement bins (1.5×–6×), F1 / brms B7v | Fixed the surface over-prediction; best Brier. Proposed by Claude, 2 Dec | **Rejected 6 Dec**: bins cap at 6× while 26–39% of Red Sea rows at 30–130 m exceed it |
+| MLD shift dropped from the final model | Gage's preference, 3 Dec | Current. MLD as a covariate (not a shift) is still to be re-tested on the continuous model |
+| brms trained on every 5th metre | Speed (Claude's choice, 4 Dec) | **Reversed 6 Dec**: broke the 22 Nov instruction |
+| Curves near reefs (distance about 0); distance, dT and MLD mainly as controls | Gage, 4 Dec | Current. Report 2 km and 5 km with cast counts: only 1–3 casts per Red Sea Region lie within 2 km |
+| **Continuous response, full posterior, all 1 m depths, no bins** | Gage, 6 Dec 09:09 | **Current requirement** |
+| Response `log(chl / surface)`, spread by Region × depth, AR(1) within cast | mgcv round 12: AR(1) +6,218 / +7,886 elpd; medians within about 10% | Current |
+| Smooth random profile per date and cast (6 bumps) instead of offset + slope | Offset + slope forces the smallest spread at 80 m, where the Red Sea DCM varies most | Testing (mgcv round 14) |
+| **Judge every model first on DCM enhancement (peak ratio, peak depth, width, integrated excess), then on elpd** | Project review, 6 Dec ([PROJECT_REVIEW_20261206](PROJECT_REVIEW_20261206.md)); Gage chose to report all three quantities, 7 Dec | **Adopted 7 Dec 2026** |
 
 This record reflects decisions and constraints evidenced in the project history. Proposed future work is not a claim that new jobs were submitted.

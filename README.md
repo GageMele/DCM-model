@@ -2,7 +2,9 @@
 
 This repository is the scientific and operational handover for Gage Mele's DCM modelling project at KAUST. It documents the question, original analyses, every recovered test campaign, the available results, and the Ibex system used to run them.
 
-**Update, 3 December 2026: a final model.** The mgcv rebuild produced **F1**, an ordinal model of the enhancement bins (1.5×–6× the surface value) with Region depth curves, the temperature drop below the surface (dT), and date and cast offsets anchored at 10 m. It has no MLD term. On held-out casts it scores Brier 0.108 / 0.116 for P(> 1.5×), gets the surface right (0.014 predicted vs 0.012 observed), and fits in about 3 minutes. Read the [status report](docs/STATUS_REPORT_20261203.md), the [mgcv rounds](DCM_mgcv/README.md) and the [final plots](results/20261203/README.md).
+**Update, 6 December 2026: back to a continuous response.** After the ordinal F1 / brms B7v work (3–6 Dec), Gage set the requirements for the final model: no enhancement bins (Red Sea enhancement reaches 30–90x, far above the 6x top bin), a continuous response, the full posterior, and every 1 m depth. The model is now `log(chl / surface chl)` on all 1 m rows with spread by Region and depth and AR(1) residuals within each cast (mgcv rounds 12–14, brms round 2). Read the [project review](docs/PROJECT_REVIEW_20261206.md), the [6 December results](results/20261206/README.md), the [mgcv rounds](DCM_mgcv/README.md), the [brms rounds](DCM_brms/README.md) and the [run log](operations/RUN_LOG_20261203_20261206.md).
+
+**Update, 3 December 2026: a final model (superseded on 6 December).** The mgcv rebuild produced **F1**, an ordinal model of the enhancement bins (1.5×–6× the surface value) with Region depth curves, the temperature drop below the surface (dT), and date and cast offsets anchored at 10 m. It has no MLD term. On held-out casts it scores Brier 0.108 / 0.116 for P(> 1.5×), gets the surface right (0.014 predicted vs 0.012 observed), and fits in about 3 minutes. Read the [status report](docs/STATUS_REPORT_20261203.md), the [mgcv rounds](DCM_mgcv/README.md) and the [final plots](results/20261203/README.md).
 
 **Handover updated: 2 December 2026. Latest scientific evidence: 2 December 2026** (large75, family20, slope75, combo20 and tlarge campaigns). The earlier handovers, dated 27 October and 15 November 2026, are kept below and in the dated folders.
 
@@ -14,7 +16,7 @@ This repository is the scientific and operational handover for Gage Mele's DCM m
 
 ## Start here
 
-0. **[Restart from basics](docs/RESTART_FROM_BASICS.md) (2 December 2026): the current plan.** Results that led to it: [results/20261202](results/20261202/README.md).
+0. **[Project review, 6 December 2026](docs/PROJECT_REVIEW_20261206.md): where the project drifted from its goal, the original equation, every formula family, and the six steps back to a DCM enhancement estimate.** Earlier plan: [Restart from basics](docs/RESTART_FROM_BASICS.md) (2 December), with [results/20261202](results/20261202/README.md).
 1. [New researcher handover](docs/START_HERE.md): what to read, what to obtain, and the first safe commands.
 2. [Current best models](docs/BEST_MODELS.md) and [tried vs untried](docs/TRIED_AND_UNTRIED.md): the short answer to "where are we".
 3. [Scientific background](docs/SCIENTIFIC_BACKGROUND.md): what is being predicted and why MLD matters.
