@@ -4,8 +4,8 @@ RS<-paste0("Rs",2:8,collapse=" + ")   # sum-to-zero Region coding (8 regions)
 # Date and cast effects. EFFECTS=bumps (default): a smooth random depth profile per date and per cast,
 # 6 Gaussian bumps (centres BUMP_C, width BUMP_W m) times a10 (anchored at the surface), one SD per
 # bump (round 14). EFFECTS=slope: anchored offset a10 + slope a10_s (rounds 12-13). SDs separate for
-# each level of EFF_BY (Ocean, default, or Region).
-EFFECTS<-env("EFFECTS","bumps");EFF_BY<-env("EFF_BY","Ocean");BUMP_C<-c(30,55,80,105,130,155);BUMP_W<-20
+# each level of EFF_BY (Region, default since round 14, or Ocean).
+EFFECTS<-env("EFFECTS","bumps");EFF_BY<-env("EFF_BY","Region");BUMP_C<-c(30,55,80,105,130,155);BUMP_W<-20   # Region won round 14 (G4r)
 EFF<-if(EFFECTS=="bumps")paste0("e",seq_along(BUMP_C)) else c("a10","a10_s")
 if(!EFFECTS%in%c("bumps","slope")||!EFF_BY%in%c("Ocean","Region"))stop("EFFECTS must be bumps or slope, EFF_BY Ocean or Region")
 RE_TXT<-sprintf("+ (0 + %s || gr(date_f, by = %s)) + (0 + %s || gr(cast_f, by = %s))",paste(EFF,collapse=" + "),EFF_BY,paste(EFF,collapse=" + "),EFF_BY)
