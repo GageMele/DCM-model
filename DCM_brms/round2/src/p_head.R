@@ -9,7 +9,7 @@
 # below 10 m, so every cast starts at ~1x at the surface). Effect shape (EFFECTS): bumps (default) = a
 # smooth random depth profile per date and cast from 6 anchored Gaussian bumps, one SD per bump (round 14),
 # or slope = offset + linear slope (rounds 12-13, whose spread is forced to be smallest at 80 m). SDs
-# separate by EFF_BY (Ocean, default, or Region). No MLD term.
+# separate by EFF_BY (Region, default since round 14, or Ocean). No MLD term.
 # AR(1): brms ar(time = depth, gr = cast_f, p = 1): each row's residual carries a share (ar[1]) of the
 # residual of the metre above, so 29 m and 30 m are linked and the 1 m rows are not counted as
 # independent evidence.
@@ -35,9 +35,9 @@
 # saved as curves/<MODEL>_draws.rds (arrays draws x Region-depth x ...), with CSV summaries (posterior
 # mean and 90% interval) and plots. The saved fit (fits/<MODEL>.rds) allows any other summary.
 # Settings: MODEL, MODE, FINAL, TRAIN, THIN (1 = every metre; >1 only for tests), DATA_DIR, CTD_INPUT,
-# OUT_DIR, BACKEND (cmdstanr), CHAINS (4), THREADS (per chain, 4), ITER (2000), WARMUP (1000),
+# OUT_DIR, BACKEND (cmdstanr), CHAINS (4), THREADS (per chain, 4; for AR(1) models > 0 = threaded AR(1) code, 0 = plain brms), ITER (2000), WARMUP (1000),
 # ADAPT_DELTA (0.95), TREEDEPTH (12), SCORE_DRAWS (400), CURVE_DRAWS (400), NREP (5 simulated profiles
-# per cast and draw), NEAR_KM (2), EFFECTS (bumps), EFF_BY (Ocean), IS_M (200), SUBSAMPLE_CASTS (tests only).
+# per cast and draw), NEAR_KM (2), EFFECTS (bumps), EFF_BY (Region), BENCH (1 = time the fit and stop), TAG, IS_M (200), SUBSAMPLE_CASTS (tests only).
 options(warn=1,width=220)
 env<-function(n,d)Sys.getenv(n,d)
 DATA_DIR<-env("DATA_DIR","data");OUT_DIR<-env("OUT_DIR","brms2_results");CTD_INPUT<-env("CTD_INPUT","data/raw/CTD_NOAA_WHOI_KAUST.csv")
