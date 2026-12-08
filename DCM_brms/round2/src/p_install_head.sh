@@ -1,13 +1,15 @@
 #!/bin/bash
 # brms round 2 (6 Dec): the continuous model of chl / surface chl on ALL 1 m rows (no bins).
 # Student-t on log(chl_norm + 1), sigma by Region and depth, AR(1) residuals within each cast,
-# Region curves + dT and distance by Ocean + anchored date and cast effects with separate SDs for
-# the Red Sea and the Pacific (brms2.R header).
+# Region curves + dT and distance by Ocean + date and cast random depth profiles (6 anchored bumps,
+# SDs by Region: the round 14 winner G4r; round 15 showed MLD adds nothing) (brms2.R header).
 # Fits on 75% of casts, scores the 216 held-out casts (whole-profile elpd, 50% / 90% interval
 # coverage, surface fit, P(> 10x / 20x)), then saves the full posterior of the curves (typical cast,
 # P(chl / surface > k) for k = 1.1x ... 50x, predictive quantiles) by Region x 1 m depth, at own
 # distance and at 2 km. One Slurm job per model: 40 CPUs (4 chains x 10 threads), 192 GB, up to
-# 14 days. New folder brms2/run_<UTC>; reuses the environment of the brms round-1 run.
+# 14 days. brms cannot thread AR(1) models, so the threaded AR(1) code (src/p_thread.R) is used: same
+# model and log density as brms. Speed test (8 Dec, 114,136 rows): 10 threads per chain is 4.2x faster
+# than plain brms with one core per chain (76 vs 320 s per 1000 gradient steps). New folder brms2/run_<UTC>; reuses the environment of the brms round-1 run.
 # Options: MODELS="C1 C2" (C1 Student-t + AR(1), C2 Gaussian + AR(1), C3 Student-t without AR(1)); FINAL=1 fits all casts instead
 # (no held-out scoring); DRY_ONLY=1 checks without submitting.
 set -euo pipefail
