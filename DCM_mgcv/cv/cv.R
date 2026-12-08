@@ -575,8 +575,16 @@ FD<-file.path(OUT_DIR,"folds");dir.create(FD,recursive=TRUE,showWarnings=FALSE)
 say(sprintf("Cast-subset cross-validation: MODE %s | model %s | pool %s | %d folds x %d repeats | data %s",MODE,CV_MODEL,CV_POOL,K,REPS,DATA_DIR))
 have<-sub("\\.rds$","",list.files(DATA_DIR,pattern="\\.rds$"))
 
-# Raw CTD casts (same cast_key as the model data) with their own peak ratio from the raw chl column:
-# 1 m bins, surface = median at 5-15 m, +-2 m running mean of the log ratio, max over 10-150 m.
+# Raw CTD casts (same cast_key as the model data) with their own peak ratio: 1 m bins, surface = median at
+# 5-15 m, +-2 m running mean of the log ratio, max over 10-150 m. "peak" uses Chl, the column the data prep
+# (DCM_Ibex_workflow/01_prepare_data.R) builds chl_norm from; "peak_alt" uses the first other chl-like
+# column that has data for the cast (chl, chla, fluorescence, ...), in case high casts sit in another column.
+CHL_ALT<-c("chl","chla","fluorescence","Upoly_fluorometer","fluorescence_raw")
+cast_peak<-function(z,c0){ok<-is.finite(z)&is.finite(c0);r<-c(n=sum(ok),min=NA,max=NA,sf=NA,peak=NA,pd=NA);if(!any(ok))return(r)
+  r["min"]<-min(z[ok]);r["max"]<-max(z[ok]);s<-ok&z>=5&z<=15;if(!any(s))return(r);sf<-median(c0[s]);r["sf"]<-sf;if(!(sf>0))return(r)
+  b<-tapply(c0[ok],round(z[ok]),mean);dep<-as.numeric(names(b));j<-dep>=10&dep<=150&b>0;if(sum(j)<5)return(r)
+  y<-log(as.numeric(b[j])/sf);dj<-dep[j];ys<-vapply(seq_along(dj),function(t)mean(y[abs(dj-dj[t])<=2]),numeric(1));m<-which.max(ys)
+  r["peak"]<-exp(ys[m]);r["pd"]<-dj[m];r}
 raw_casts<-function(path) {
   raw<-read.csv(path,stringsAsFactors=FALSE,check.names=FALSE)
   pick<-function(a){h<-intersect(a,names(raw));if(!length(h))stop("Raw CTD lacks ",paste(a,collapse="/"));raw[[h[1]]]}
@@ -587,16 +595,17 @@ raw_casts<-function(path) {
   id<-as.character(pick(c("DeepCTDID","cast_id")))
   key<-paste(loc,region,id,ocean,date,sep="\034")
   depth<-suppressWarnings(as.numeric(pick(c("Depth_m","depth"))))
-  cc<-intersect(c("chl","chla","Chl","fluorescence"),names(raw))[1];say("Raw chl column used for the audit:",cc)
-  ch<-suppressWarnings(as.numeric(raw[[cc]]))
+  num<-function(v)if(v%in%names(raw))suppressWarnings(as.numeric(raw[[v]])) else rep(NA_real_,nrow(raw))
+  ch<-num("Chl");alts<-intersect(CHL_ALT,names(raw));A<-lapply(setNames(alts,alts),num)
+  say("Audit chl columns: Chl (used by the model) and, per cast, the first of",paste(alts,collapse=", "),"with data")
   idx<-split(seq_len(nrow(raw)),key)
-  do.call(rbind,lapply(names(idx),function(k){i<-idx[[k]];z<-depth[i];c0<-ch[i];ok<-is.finite(z)&is.finite(c0)
-    out<-data.frame(cast_key=k,Region=region[i[1]],date=date[i[1]],DeepCTDID=id[i[1]],rows=length(i),min_depth=if(any(ok))min(z[ok]) else NA,max_depth=if(any(ok))max(z[ok]) else NA,
-      surface_chl=NA_real_,peak=NA_real_,peak_depth=NA_real_,stringsAsFactors=FALSE)
-    s<-ok&z>=5&z<=15;if(!any(s))return(out);sf<-median(c0[s]);out$surface_chl<-sf;if(!(sf>0))return(out)
-    b<-tapply(c0[ok],round(z[ok]),mean);dep<-as.numeric(names(b));j<-dep>=10&dep<=150&b>0;if(sum(j)<5)return(out)
-    y<-log(as.numeric(b[j])/sf);dj<-dep[j];ys<-vapply(seq_along(dj),function(t)mean(y[abs(dj-dj[t])<=2]),numeric(1));m<-which.max(ys)
-    out$peak<-exp(ys[m]);out$peak_depth<-dj[m];out}))
+  rc<-do.call(rbind,lapply(names(idx),function(k){i<-idx[[k]];z<-depth[i];p<-cast_peak(z,ch[i])
+    pa<-c(n=0,min=NA,max=NA,sf=NA,peak=NA,pd=NA);ac<-NA_character_;has<-character(0)
+    for(a in alts){q<-cast_peak(z,A[[a]][i]);if(q["n"]>=5){has<-c(has,a);if(is.na(ac)){pa<-q;ac<-a}}}
+    data.frame(cast_key=k,Region=region[i[1]],date=date[i[1]],DeepCTDID=id[i[1]],rows=length(i),chl_rows=p[["n"]],min_depth=p[["min"]],max_depth=p[["max"]],
+      surface_chl=p[["sf"]],peak=p[["peak"]],peak_depth=p[["pd"]],alt_col=ac,alt_max_depth=pa[["max"]],peak_alt=pa[["peak"]],peak_alt_depth=pa[["pd"]],
+      other_cols=paste(has,collapse=" "),stringsAsFactors=FALSE)}))
+  rc
 }
 # All usable casts of a split file, prepared as in rounds 15/16. With trace, also counts casts per step.
 prep_pool<-function(name,tt,trace=FALSE) {
@@ -634,25 +643,34 @@ if(MODE=="audit") {
   rc$status<-ifelse(rc$usable&rc$in_fixed,"used (fixed split)",ifelse(rc$usable,"usable, never in the fixed split",
     ifelse(rc$in_pool_file&!rc$cast_key%in%pk$features,"dropped: no MLD / distance / chl_norm",ifelse(rc$in_pool_file,"dropped: no temperature match",
     ifelse(rc$in_any_file,"only in other split files","in no split file")))))
-  rc$reason<-ifelse(rc$status!="in no split file","",ifelse(!is.finite(rc$max_depth)|rc$max_depth<150,"deepest < 150 m",
-    ifelse(rc$min_depth>15,"nothing at 5-15 m",ifelse(!is.finite(rc$surface_chl)|rc$surface_chl<=0,"no surface chl","removed in the original data prep (reason not recorded)"))))
+  rc$reason<-ifelse(rc$status!="in no split file","",ifelse(rc$Region=="KAUST","KAUST (excluded by the data prep)",ifelse(rc$chl_rows<5,"no Chl values",ifelse(!is.finite(rc$max_depth)|rc$max_depth<150,"deepest Chl < 150 m",
+    ifelse(rc$min_depth>15,"nothing at 5-15 m",ifelse(!is.finite(rc$surface_chl)|rc$surface_chl<=0,"no surface chl","removed in the original data prep (reason not recorded)"))))))
   write.csv(rc,file.path(OUT_DIR,"audit_casts.csv"),row.names=FALSE)
   say(sprintf("Casts in the raw CTD file: %d. Casts in the model data that the raw file does not have: %d",nrow(rc),length(setdiff(anyf,rc$cast_key))))
   say("Casts by Region and status (raw file vs the model data; pool =",CV_POOL,"):");print(table(rc$Region,rc$status))
-  say("Raw peak ratio (max chl / surface, 10-150 m, own computation from the raw file) by Region and status: median [90th percentile] (casts):")
+  say("Raw peak ratio (max / surface, 10-150 m, own computation from the raw file) by Region and status, from Chl (the model's column) and from the first other chl column with data: median [90th percentile], casts above 3x and 10x:")
   tb<-do.call(rbind,lapply(split(rc,list(rc$Region,rc$status),drop=TRUE),function(x)data.frame(Region=x$Region[1],status=x$status[1],casts=nrow(x),
-    peak=sprintf("%.1f [%.1f]",qs(x$peak,.5),qs(x$peak,.9)),gt3=sum(x$peak>3,na.rm=TRUE),gt10=sum(x$peak>10,na.rm=TRUE),stringsAsFactors=FALSE)))
+    with_Chl=sum(is.finite(x$peak)),peak=sprintf("%.1f [%.1f]",qs(x$peak,.5),qs(x$peak,.9)),gt3=sum(x$peak>3,na.rm=TRUE),gt10=sum(x$peak>10,na.rm=TRUE),
+    with_other=sum(is.finite(x$peak_alt)),other_col=paste(names(table(x$alt_col)),collapse="/"),peak_other=sprintf("%.1f [%.1f]",qs(x$peak_alt,.5),qs(x$peak_alt,.9)),
+    gt3_other=sum(x$peak_alt>3,na.rm=TRUE),stringsAsFactors=FALSE)))
   print(tb[order(tb$Region,tb$status),],row.names=FALSE)
   say("Why casts are in no split file (by the raw profile), by Region:");x<-rc[rc$status=="in no split file",];if(nrow(x))print(table(x$Region,x$reason))
   ob<-obs_dcm(P$d);m<-merge(ob[,c("cast_key","peak")],rc[,c("cast_key","peak")],by="cast_key",suffixes=c("_model","_raw"))
-  say(sprintf("Check of the raw peak against the model data's peak (usable casts): n %d, Spearman r %.2f, median raw / model %.2f",nrow(m),
-    suppressWarnings(cor(m$peak_model,m$peak_raw,method="spearman",use="complete.obs")),median(m$peak_raw/m$peak_model,na.rm=TRUE)))
-  say("Casts NOT used in the fixed split with a raw peak above 3x (all Regions), and every such NWHI cast above 2x, highest first:")
-  x<-rc[rc$status!="used (fixed split)"&is.finite(rc$peak)&(rc$peak>3|(rc$Region=="NWHI"&rc$peak>2)),];x<-x[order(-x$peak),]
-  if(nrow(x))print(head(data.frame(Region=x$Region,date=x$date,cast=x$DeepCTDID,status=x$status,reason=x$reason,depths=sprintf("%.0f-%.0f m",x$min_depth,x$max_depth),
-    surface_chl=signif(x$surface_chl,3),peak=round(x$peak,1),peak_depth=x$peak_depth),60),row.names=FALSE) else say("   none")
-  say("NWHI casts, all statuses: raw peak ratio median [10%-90%], max:");x<-rc[rc$Region=="NWHI",]
-  for(s in unique(x$status)){y<-x[x$status==s,];say(sprintf("   %-36s %4d casts  %s  max %.1f",s,nrow(y),f3(y$peak),suppressWarnings(max(y$peak,na.rm=TRUE))))}
+  cc<-is.finite(m$peak_model)&is.finite(m$peak_raw)
+  say(sprintf("Check of the raw Chl peak against the model data's peak (usable casts): n %d with both, Spearman r %.2f, median raw / model %.2f",sum(cc),
+    if(sum(cc)>2)cor(m$peak_model[cc],m$peak_raw[cc],method="spearman") else NA,if(any(cc))median(m$peak_raw[cc]/m$peak_model[cc]) else NA))
+  say("Chl-like columns with data (>= 5 values) per cast, by Region (a cast can have several):")
+  oc<-strsplit(rc$other_cols," ");print(table(rep(rc$Region,lengths(oc)),unlist(oc)))
+  rc$pk<-pmax(rc$peak,rc$peak_alt,na.rm=TRUE)
+  lst<-function(x,n)print(head(data.frame(Region=x$Region,date=x$date,cast=x$DeepCTDID,status=x$status,reason=x$reason,Chl_depths=sprintf("%.0f-%.0f m",x$min_depth,x$max_depth),
+    surface=signif(x$surface_chl,3),peak_Chl=round(x$peak,1),at=x$peak_depth,other_col=x$alt_col,other_deepest=x$alt_max_depth,peak_other=round(x$peak_alt,1),at_other=x$peak_alt_depth),n),row.names=FALSE)
+  say("Casts NOT used in the fixed split with a raw peak above 3x in Chl or another chl column (all Regions), and every such NWHI cast above 2x, highest first:")
+  x<-rc[rc$status!="used (fixed split)"&is.finite(rc$pk)&(rc$pk>3|(rc$Region=="NWHI"&rc$pk>2)),];x<-x[order(-x$pk),]
+  if(nrow(x))lst(x,60) else say("   none")
+  say("NWHI casts by status: raw peak ratio median [10%-90%] and max, from Chl and from the other chl column:");x<-rc[rc$Region=="NWHI",]
+  for(s in unique(x$status)){y<-x[x$status==s,];say(sprintf("   %-36s %4d casts  Chl %s max %.1f | other %s max %.1f",s,nrow(y),f3(y$peak),suppressWarnings(max(y$peak,na.rm=TRUE)),
+    f3(y$peak_alt),suppressWarnings(max(y$peak_alt,na.rm=TRUE))))}
+  say("The 25 NWHI casts with the highest raw peak (either column), any status:");x<-x[order(-x$pk),];lst(x,25)
   pd<-P$d;cl<-pd[!duplicated(pd$cast_g),]
   say(sprintf("CV pool: %d rows, %d casts, %d dates. Casts (dates) by Region:",nrow(pd),nrow(cl),length(unique(cl$date_g))))
   print(noquote(sprintf("%s %d (%d)",names(table(cl$Region)),as.integer(table(cl$Region)),as.integer(tapply(cl$date_g,cl$Region,function(z)length(unique(z)))))))
