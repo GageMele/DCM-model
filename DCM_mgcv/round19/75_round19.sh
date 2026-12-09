@@ -815,4 +815,4 @@ echo; echo "=== submitting $((last+1)) fold fits and the combine step"
 arr=$(sbatch --parsable "$run/run_cv_fold.slurm")
 sbatch --dependency=afterany:$arr "$run/run_cv_combine.slurm"
 sleep 3; squeue -u "${USER:-$(whoami)}" -n dcm-r19,dcm-r19-comb -o "%.18i %.12j %.9T %.10M %.6C %R" || true
-echo "=== END. Progress: bash 72_round19_status.sh"
+echo "=== END. Progress: bash 76_round19_status.sh"
