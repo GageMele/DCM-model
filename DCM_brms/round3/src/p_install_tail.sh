@@ -31,4 +31,4 @@ echo "$run" > logs/latest_brms3_run.txt
 echo; echo "=== submitting"
 for m in $models; do printf "%-4s " "$m"; sbatch "$run/fit_$m.slurm"; done
 sleep 3; squeue -u "${USER:-$(whoami)}" -o "%.10i %.20j %.9T %.10M %.6C %R" | grep -E "JOBID|dcm-" || true
-echo "=== END. Expect several days. Progress: bash 78_brms3_status.sh"
+echo "=== END. Expect several days. Progress: bash 80_brms3_status.sh"
