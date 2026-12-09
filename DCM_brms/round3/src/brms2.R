@@ -407,7 +407,8 @@ date_ar_data<-function(d,tab){i<-match(as.character(d$date_g),tab$date_g);i[is.n
   if(any(i==0&!(as.character(d$Region)%in%RSR)))stop("AR(1) dates: Pacific rows without a date in the table")
   list(Nda=nrow(tab),Npa=max(tab$reg),NBa=length(BUMP_C),dreg_a=tab$reg,dphi_a=tab$phi,didx_a=as.integer(i),Eb_a=as.matrix(d[,PCOL,drop=FALSE]))}
 thread_ar_code<-function(code,code_ar) {
-  sub1<-function(pat,rep,x){if(!grepl(pat,x,fixed=TRUE))stop("threaded AR: pattern not found: ",pat);sub(pat,rep,x,fixed=TRUE)}
+  sub1<-function(pat,rep,x){if(!grepl(pat,x,fixed=TRUE)){l<-strsplit(x,"\n")[[1]];cat("Stan code block lines:\n",paste(grep("\\{$|lprior|target \\+=",l,value=TRUE)[1:60],collapse="\n"),"\n")
+    stop("threaded AR: pattern not found: ",pat)};sub(pat,rep,x,fixed=TRUE)}
   la<-strsplit(code_ar,"\n")[[1]];decl<-grep("\\[Kar\\] ar;",la,value=TRUE);if(length(decl)!=1)stop("threaded AR: ar declaration not found")
   decl<-sub("[Kar]","[1]",decl,fixed=TRUE);arpr<-grep("lprior \\+= .*\\(ar \\|",la,value=TRUE)
   # Stan's old "int[] x" argument syntax (brms < 2.21) is rejected by CmdStan >= 2.33; write the new
@@ -428,10 +429,11 @@ thread_ar_code<-function(code,code_ar) {
       "  array[Nda] int<lower=1> dreg_a;\n  vector<lower=0, upper=1>[Nda] dphi_a;  // exp(-gap / R) to the previous date of the Region, 0 at its first date\n",
       "  array[N] int<lower=0> didx_a;  // date of each row (0 = Red Sea)\n  matrix[N, NBa] Eb_a;  // bumps on Pacific rows\n"),code)
     code<-sub1("\nparameters {\n","\nparameters {\n  matrix[Nda, NBa] zda;\n  matrix<lower=0>[Npa, NBa] sda;\n",code)
-    code<-sub1("  real lprior = 0;  // prior contributions to the log posterior\n",paste0("  matrix[Nda, NBa] Dar;  // AR(1) date profiles\n  real lprior = 0;  // prior contributions to the log posterior\n",
-      "  for (j in 1:NBa) {\n    real x = 0;\n    for (d in 1:Nda) {\n      x = dphi_a[d] * x + sqrt(1 - square(dphi_a[d])) * zda[d, j];\n      Dar[d, j] = sda[dreg_a[d], j] * x;\n    }\n  }\n",
-      "  lprior += student_t_lpdf(to_vector(sda) | 3, 0, 1) - Npa * NBa * student_t_lccdf(0 | 3, 0, 1);\n"),code)
-    code<-sub1("  target += lprior;\n","  target += lprior;\n  target += std_normal_lpdf(to_vector(zda));\n",code)
+    # Placed so it does not depend on how a brms version words its own lines: Dar is declared first in transformed
+    # parameters and computed at the end of that block; its priors go at the end of the model block.
+    code<-sub1("\ntransformed parameters {\n","\ntransformed parameters {\n  matrix[Nda, NBa] Dar;  // AR(1) date profiles\n",code)
+    code<-sub1("\n}\nmodel {\n",paste0("\n  for (j in 1:NBa) {\n    real x = 0;\n    for (d in 1:Nda) {\n      x = dphi_a[d] * x + sqrt(1 - square(dphi_a[d])) * zda[d, j];\n      Dar[d, j] = sda[dreg_a[d], j] * x;\n    }\n  }\n}\nmodel {\n"),code)
+    code<-sub1("\n}\ngenerated quantities {\n",paste0("\n  target += student_t_lpdf(to_vector(sda) | 3, 0, 1) - Npa * NBa * student_t_lccdf(0 | 3, 0, 1);\n  target += std_normal_lpdf(to_vector(zda));\n}\ngenerated quantities {\n"),code)
   }
   code<-sub1("transformed data {\n","transformed data {\n  array[Ncast] int seq_cast = sequence(1, Ncast);\n",code)
   code<-sub1("\nparameters {\n",paste0("\nparameters {\n",decl,"\n"),code)
