@@ -31,7 +31,7 @@ cat > "$run/r17.R" <<'EOF_R'
 # 20 m). Cruise = DeepCTDID prefix (HA1305028 -> HA1305), else runs of dates <= CRUISE_GAP days apart.
 # Two fold schemes over all usable casts (primary_p100_all), K folds each, stratified by Region:
 #   date    whole dates held out (as on 8 Dec, same seed as repeat 1): other dates of the same cruise stay in training
-#   cruise  whole cruise visits held out, for Regions with >= 3 cruise visits (others: dates), the honest test of a
+#   cruise  whole cruise visits held out, for Regions with >= 2 cruise visits (others: dates), the honest test of a
 #           cruise the model has never seen
 # Tasks (SLURM_ARRAY_TASK_ID 0..4K-1): B-date, BC-date, B-cruise, BC-cruise, K folds each.
 # MODE=audit (DRY=1): cruises found, per Region, and the fold check; nothing fitted. MODE=combine: B vs BC.
@@ -630,10 +630,12 @@ if(!CV_POOL%in%have){say("Pool file",CV_POOL,"not found: pooling the fixed split
 pool_of<-function(trace=FALSE){if(CV_POOL!="FIXED")return(prep_pool(CV_POOL,tt,trace))
   ps<-lapply(FIXED,prep_pool,tt=tt,trace=trace);cm<-Reduce(intersect,lapply(ps,function(p)names(p$d)))
   list(d=do.call(rbind,lapply(ps,function(p)p$d[,cm,drop=FALSE])),steps=if(trace)lapply(c(file="file",features="features",temperature="temperature"),function(s)unique(unlist(lapply(ps,function(p)p$steps[[s]])))) else NULL)}
-# Fold units: date_g, or (scheme cruise) cruise_g for Regions with >= 3 cruise visits. Units are shuffled within each
+CRUISE_MIN<-as.integer(env("CRUISE_MIN","2"))
+# Fold units: date_g, or (scheme cruise) cruise_g for Regions with >= CRUISE_MIN cruise visits (default 2: one
+# cruise is held out while the Region's other cruise stays in training). Units are shuffled within each
 # Region and dealt to the fold with the fewest casts so far.
 unit_of<-function(pool,scheme){if(scheme=="date")return(pool$date_g)
-  nv<-tapply(pool$cruise_g,as.character(pool$Region),function(z)length(unique(z)));ifelse(nv[as.character(pool$Region)]>=3,pool$cruise_g,pool$date_g)}
+  nv<-tapply(pool$cruise_g,as.character(pool$Region),function(z)length(unique(z)));ifelse(nv[as.character(pool$Region)]>=CRUISE_MIN,pool$cruise_g,pool$date_g)}
 make_folds<-function(pool,K,seed,scheme){set.seed(seed);pool$unit<-unit_of(pool,scheme);cl<-pool[!duplicated(pool$cast_g),c("cast_g","unit","Region")]
   nd<-table(cl$unit);out<-c()
   for(r in sort(unique(cl$Region))){ds<-sample(unique(cl$unit[cl$Region==r]));load<-rep(0,K)
@@ -650,7 +652,7 @@ if(MODE=="audit") {
   cv<-do.call(rbind,lapply(split(cl,cl$cruise_g),function(x){p<-pk[as.character(x$cast_key)];data.frame(Region=as.character(x$Region[1]),cruise=sub("^[^:]*:[^:]*:","",x$cruise_g[1]),
     dates=length(unique(x$date_g)),from=min(as.character(x$date)),to=max(as.character(x$date)),casts=nrow(x),peak=sprintf("%.1f [%.1f]",median(p,na.rm=TRUE),max(p,na.rm=TRUE)),stringsAsFactors=FALSE)}))
   print(cv[order(cv$Region,cv$from),],row.names=FALSE)
-  nv<-table(cv$Region);say("Cruise visits per Region (cruise folds use cruises where >= 3, else dates):",paste(sprintf("%s %d",names(nv),nv),collapse=", "))
+  nv<-table(cv$Region);say(sprintf("Cruise visits per Region (cruise folds hold out whole cruises where >= %d, else dates):",CRUISE_MIN),paste(sprintf("%s %d",names(nv),nv),collapse=", "))
   for(sc in c("date","cruise")){fo<-make_folds(pd,K,SEED[[sc]],sc);u<-fo$unit[!duplicated(pd$cast_g)];t<-table(cl$Region,factor(fo$fold[u],levels=1:K))
     say(sprintf("Fold check, %s scheme: held-out casts by Region in folds 1-%d: %s",sc,K,paste(sprintf("%s %s",rownames(t),apply(t,1,paste,collapse="/")),collapse=" | ")))}
   say("AUDIT OK");quit(save="no")
@@ -703,7 +705,7 @@ if(MODE=="combine") {
   for(sc in intersect(c("date","cruise"),unique(cs$scheme))) {
     x<-cs[cs$scheme==sc,]
     say(sprintf("=== %s folds (%s). By Region and model: casts, elpd per cast, row cov90 (0.90), cast peak / depth / excess 80%% coverage (0.80), observed vs predicted median peak, share of the top-10%% casts above the 80%% interval:",
-      sc,if(sc=="date")"other dates of the same cruise in training" else "whole cruise visits held out where a Region has >= 3"))
+      sc,if(sc=="date")"other dates of the same cruise in training" else sprintf("whole cruise visits held out where a Region has >= %d",CRUISE_MIN)))
     q90<-tapply(x$obs_peak,x$Region,quantile,.9,na.rm=TRUE)
     tb<-do.call(rbind,lapply(split(x,list(x$Region,x$model),drop=TRUE),function(z){h<-z[is.finite(z$obs_peak)&z$obs_peak>=q90[z$Region[1]],]
       data.frame(Region=z$Region[1],model=z$model[1],casts=nrow(z),elpd_cast=round(mean(z$elpd),1),cov90=round(sum(z$cov90*z$rows)/sum(z$rows),3),
@@ -739,7 +741,7 @@ if(MODE=="combine") {
 }
 EOF_R
 (cd "$run" && md5sum -c --quiet) <<'SUMS' || { echo "embedded r17.R corrupted (bad download/upload?); nothing submitted"; exit 1; }
-abfdbf617f414b350b075137bbd2a416  r17.R
+781a300dc48561a00a0c1522593269c4  r17.R
 SUMS
 common="export DATA_DIR=$data CTD_INPUT=$ctd OUT_DIR=$run/results CV_K=$K"
 cat > "$run/run_cv_fold.slurm" <<EOF_SLURM
