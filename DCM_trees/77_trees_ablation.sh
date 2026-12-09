@@ -1000,7 +1000,7 @@ if(MODE=="combine") {
 }
 
 # =====================================================================================================================
-# ---------------------------------------------------------------- drop-one / add-one covariate test (75_trees_ablation.sh)
+# ---------------------------------------------------------------- drop-one / add-one covariate test (77_trees_ablation.sh)
 # Everything above is trees.R of 73_trees.sh unchanged (its MODE blocks do nothing for MODE ablate / ablate_combine).
 #
 # Why: importance scores (gain, SHAP) share credit among correlated covariates (dT, MLD, stratification, temperature
@@ -1098,7 +1098,7 @@ if(MODE=="ablate_combine") {
 }
 EOF_R
 (cd "$run" && md5sum -c --quiet) <<'SUMS' || { echo "embedded ablate.R corrupted (bad download/upload?); nothing submitted"; exit 1; }
-011c80c23b1f7d4c6972460a6c7811b2  ablate.R
+c6695cde07bdc9d7f40d3be17c508501  ablate.R
 SUMS
 source "$run/ibex_environment.sh" >/dev/null 2>&1
 
@@ -1175,4 +1175,4 @@ echo; echo "=== submitting $nab fits and the combine step"
 arr=$(sbatch --parsable "$run/run_ablate.slurm")
 sbatch --dependency=afterany:$arr "$run/run_ablate_combine.slurm"
 sleep 3; squeue -u "${USER:-$(whoami)}" -n dcm-trees-ab,dcm-trees-abc -o "%.18i %.14j %.9T %.10M %.6C %R" | head -8 || true
-echo "=== END. Progress: bash 76_trees_ablation_status.sh"
+echo "=== END. Progress: bash 78_trees_ablation_status.sh"

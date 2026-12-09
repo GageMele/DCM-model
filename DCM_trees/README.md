@@ -23,10 +23,10 @@ then Slurm arrays and a combine job), `74_trees_status.sh` (progress; `PARTIAL=1
 `src/` (parts; `R17=../../DCM_mgcv/round17/r17.R bash src/assemble.sh` rebuilds `trees.R` and `73_trees.sh`;
 `make_mock.R` writes the synthetic data used for the local end-to-end test).
 
-## Drop-one / add-one test (`75_trees_ablation.sh`, `76_trees_ablation_status.sh`)
+## Drop-one / add-one test (`77_trees_ablation.sh`, `78_trees_ablation_status.sh`)
 
 Importance scores share credit among correlated covariates (Strobl et al. 2008, *BMC Bioinformatics* 9:307), so they
-cannot show that a covariate adds skill. `75` measures it directly on the same folds: 20 xgboost mean models,
+cannot show that a covariate adds skill. `77` measures it directly on the same folds: 20 xgboost mean models,
 all candidate drivers (tier T3) minus one covariate group at a time, and B's covariates (T0) plus one group at a time,
 scored by the paired % change in RMSE of the log ratio (z = change in MSE / its se over casts), overall, by Ocean and
 by Region. `ablate.R` is `trees.R` unchanged plus `src/t_ablate.R`.

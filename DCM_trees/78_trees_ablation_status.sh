@@ -1,5 +1,5 @@
 #!/bin/bash
-# Read-only progress of the latest drop-one / add-one run (75_trees_ablation.sh); prints the combined tables once the
+# Read-only progress of the latest drop-one / add-one run (77_trees_ablation.sh); prints the combined tables once the
 # combine job has finished. PARTIAL=1 combines whatever has finished so far, in a short srun job (not on the login node).
 root=/ibex/user/meleg/DCM_MODEL
 cd "$root" || exit 1

@@ -3,10 +3,10 @@
 #   trees.R     = t_head.R + verbatim blocks of round 17 r17.R (data prep, B fit / scoring code, pool and folds)
 #                 + t_main.R (tree covariates, xgboost fits, B refit, audit) + t_combine.R (tables and plots)
 #   73_trees.sh = 73_trees.in.sh with trees.R embedded (heredoc) and its md5, as the earlier installers.
-#   ablate.R    = trees.R + t_ablate.R;  75_trees_ablation.sh = 75_trees_ablation.in.sh with ablate.R embedded.
+#   ablate.R    = trees.R + t_ablate.R;  77_trees_ablation.sh = 77_trees_ablation.in.sh with ablate.R embedded.
 # Usage: R17=/path/to/r17.R bash src/assemble.sh   (r17.R must be the round 17 version, md5 781a300d...)
 set -euo pipefail
-cd "$(dirname "$0")"; R17=${R17:-../../DCM_mgcv/round17/r17.R}   # repo layout; in the Ibex project-files layout use ../../mgcv_round17/r17.R
+cd "$(dirname "$0")"; R17=${R17:-../../mgcv_round17/r17.R}   # project-files layout; in the repo use R17=../../DCM_mgcv/round17/r17.R
 [ "$(md5sum < "$R17" | cut -d' ' -f1)" = 781a300dc48561a00a0c1522593269c4 ] || { echo "r17.R is not the round 17 version"; exit 1; }
 {
 cat t_head.R
@@ -30,16 +30,16 @@ m=sys.argv[1]; t=open('73_trees.in.sh').read(); r=open('../trees.R').read().rstr
 assert 'EOF_R' not in r
 open('../73_trees.sh','w').write(t.replace('__TREES_R__',r).replace('__MD5__',m))
 PY
-# ablate.R = trees.R unchanged + the drop-one / add-one code; 75_trees_ablation.sh embeds it
+# ablate.R = trees.R unchanged + the drop-one / add-one code; 77_trees_ablation.sh embeds it
 cat ../trees.R t_ablate.R > ../ablate.R
 ma=$(md5sum ../ablate.R | cut -d' ' -f1)
 python3 - "$ma" <<'PY'
 import sys
-m=sys.argv[1]; t=open('75_trees_ablation.in.sh').read(); r=open('../ablate.R').read().rstrip('\n')
+m=sys.argv[1]; t=open('77_trees_ablation.in.sh').read(); r=open('../ablate.R').read().rstrip('\n')
 assert 'EOF_R' not in r
-open('../75_trees_ablation.sh','w').write(t.replace('__ABLATE_R__',r).replace('__MD5__',m))
+open('../77_trees_ablation.sh','w').write(t.replace('__ABLATE_R__',r).replace('__MD5__',m))
 PY
-cp 74_trees_status.sh 76_trees_ablation_status.sh ../; chmod +x ../73_trees.sh ../74_trees_status.sh ../75_trees_ablation.sh ../76_trees_ablation_status.sh
+cp 74_trees_status.sh 78_trees_ablation_status.sh ../; chmod +x ../73_trees.sh ../74_trees_status.sh ../77_trees_ablation.sh ../78_trees_ablation_status.sh
 for f in ../7[3-6]_*.sh; do bash -n "$f"; done
 Rscript -e 'invisible(parse("../ablate.R"))'
 echo "trees.R md5 $m   ablate.R md5 $ma"

@@ -106,4 +106,4 @@ echo; echo "=== submitting $nab fits and the combine step"
 arr=$(sbatch --parsable "$run/run_ablate.slurm")
 sbatch --dependency=afterany:$arr "$run/run_ablate_combine.slurm"
 sleep 3; squeue -u "${USER:-$(whoami)}" -n dcm-trees-ab,dcm-trees-abc -o "%.18i %.14j %.9T %.10M %.6C %R" | head -8 || true
-echo "=== END. Progress: bash 76_trees_ablation_status.sh"
+echo "=== END. Progress: bash 78_trees_ablation_status.sh"

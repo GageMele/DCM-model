@@ -1,6 +1,6 @@
 
 # =====================================================================================================================
-# ---------------------------------------------------------------- drop-one / add-one covariate test (75_trees_ablation.sh)
+# ---------------------------------------------------------------- drop-one / add-one covariate test (77_trees_ablation.sh)
 # Everything above is trees.R of 73_trees.sh unchanged (its MODE blocks do nothing for MODE ablate / ablate_combine).
 #
 # Why: importance scores (gain, SHAP) share credit among correlated covariates (dT, MLD, stratification, temperature
