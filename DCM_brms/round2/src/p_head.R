@@ -10,6 +10,8 @@
 # smooth random depth profile per date and cast from 6 anchored Gaussian bumps, one SD per bump (round 14),
 # or slope = offset + linear slope (rounds 12-13, whose spread is forced to be smallest at 80 m). SDs
 # separate by EFF_BY (Region, default since round 14, or Ocean). No MLD term.
+# CRUISE=1 (default since 9 Dec, mgcv round 17 model BC): plus a random profile per Region visit of a Pacific
+# cruise (same 6 bumps), which beat B by 595 elpd in cross-validation; curves for a new cast add a new cruise.
 # AR(1): brms ar(time = depth, gr = cast_f, p = 1): each row's residual carries a share (ar[1]) of the
 # residual of the metre above, so 29 m and 30 m are linked and the 1 m rows are not counted as
 # independent evidence.

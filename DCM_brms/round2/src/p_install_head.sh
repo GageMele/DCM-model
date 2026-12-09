@@ -2,7 +2,8 @@
 # brms round 2 (6 Dec): the continuous model of chl / surface chl on ALL 1 m rows (no bins).
 # Student-t on log(chl_norm + 1), sigma by Region and depth, AR(1) residuals within each cast,
 # Region curves + dT and distance by Ocean + date and cast random depth profiles (6 anchored bumps,
-# SDs by Region: the round 14 winner G4r; round 15 showed MLD adds nothing) (brms2.R header).
+# SDs by Region: the round 14 winner G4r; round 15 showed MLD adds nothing) + a random profile per Pacific
+# cruise visit (round 17 model BC, +595 elpd over G4r in cross-validation) (brms2.R header).
 # Fits on 75% of casts, scores the 216 held-out casts (whole-profile elpd, 50% / 90% interval
 # coverage, surface fit, P(> 10x / 20x)), then saves the full posterior of the curves (typical cast,
 # P(chl / surface > k) for k = 1.1x ... 50x, predictive quantiles) by Region x 1 m depth, at own

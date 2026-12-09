@@ -130,7 +130,7 @@ if(MODE=="fit") {
     min_ess_bulk=round(min(sm$ess_bulk,na.rm=TRUE)),min_ess_tail=round(min(sm$ess_tail,na.rm=TRUE)),
     divergences=sum(np$Value[np$Parameter=="divergent__"]),treedepth_hits=sum(np$Value[np$Parameter=="treedepth__"]>=as.integer(env("TREEDEPTH","12"))))
   write.csv(dg,file.path(OUT_DIR,"diag",paste0(MODEL,"_diagnostics.csv")),row.names=FALSE);print(dg,row.names=FALSE)
-  key<-c(intersect(c("ar[1]","nu","b_Intercept","b_sigma_Intercept"),sm$variable),grep("^sd_(date|cast)_f__",sm$variable,value=TRUE))
+  key<-c(intersect(c("ar[1]","nu","b_Intercept","b_sigma_Intercept"),sm$variable),grep("^sd_(date|cast|cruise)_f__",sm$variable,value=TRUE))
   print(as.data.frame(posterior::summarise_draws(posterior::as_draws_array(fit,variable=key))),digits=3)
   write.csv(as.data.frame(sm[order(-sm$rhat),][1:min(30,nrow(sm)),]),file.path(OUT_DIR,"diag",paste0(MODEL,"_worst_rhat.csv")),row.names=FALSE)
   rm(sm,np);invisible(gc())
