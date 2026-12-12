@@ -66,12 +66,23 @@ add_env<-function(d,tt,name) {
   say(sprintf("Matched %-32s rows %6d: %s",name,nrow(d),paste(cov,collapse=" | ")))
   d
 }
+# Cruise of each cast (round 17): DeepCTDID prefix of two letters + 4 digits (HA1305028 -> HA1305), else runs
+# of dates within an Ocean at most 10 days apart. cruise_g = one Region visit of one cruise.
+cruise_of<-function(d) {
+  id<-vapply(strsplit(as.character(d$cast_key),"\034",fixed=TRUE),function(z)if(length(z)>=3)z[3] else "",character(1))
+  out<-ifelse(grepl("^[A-Za-z]{2}[0-9]{4}",id),toupper(substr(id,1,6)),NA_character_)
+  dt<-as.Date(as.character(d$date));i<-is.na(out)
+  for(o in unique(as.character(d$Ocean[i]))){j<-which(i&as.character(d$Ocean)==o);u<-sort(unique(dt[j]));run<-cumsum(c(1,diff(as.numeric(u))>10))
+    st<-tapply(u,run,min);out[j]<-paste0("dates_from_",format(as.Date(st[as.character(run[match(dt[j],u)])],origin="1970-01-01"),"%Y-%m-%d"))}
+  out
+}
 features<-function(d) {
   d$chl_norm<-as.numeric(d$chl_norm);d$depth<-as.numeric(d$depth)
   d$ratio<-pmax(d$chl_norm+1,0.01);d$log_ratio<-log(d$ratio);d$log10_ratio<-log10(d$ratio)
   d$cat<-1L+as.integer(rowSums(outer(d$chl_norm,TH,">")))
   d$Region<-as.character(d$Region);d$Ocean<-as.character(d$Ocean);d$enso<-as.character(d$enso)
   d$date_g<-paste(d$Ocean,d$Region,as.character(d$date),sep=":");d$cast_g<-as.character(d$cast_key)
+  d$cruise_g<-paste(d$Ocean,d$Region,cruise_of(d),sep=":")
   d$depth_s<-(d$depth-80)/50
   d$mld<-as.numeric(d$MLD_temp_MIX);d$ldist<-as.numeric(d$log10_distance);d$dist<-10^d$ldist
   d$dml<-pmin(pmax(d$depth-d$mld,-100),140)           # depth relative to the MLD (spread model)

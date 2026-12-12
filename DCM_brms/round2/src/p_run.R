@@ -77,7 +77,9 @@ say("training chl / surface at 30-130 m by Region (median, 99%, max):",paste(spr
 form<-make_formula(m);pri<-make_prior(P_C)
 if(env("DRY","0")=="1") {
   for(id in names(MODELS)){code<-brms::make_stancode(make_formula(MODELS[[id]]),data=train,family=family_of(MODELS[[id]]),prior=pri)
-    say(sprintf("Stan code OK: %-3s %4d lines | %s",id,length(strsplit(code,"\n")[[1]]),MODELS[[id]]$what))}
+    say(sprintf("Stan code OK: %-3s %4d lines | %s",id,length(strsplit(code,"\n")[[1]]),MODELS[[id]]$what))
+    if(MODELS[[id]]$ar){tc<-thread_ar_code(brms::make_stancode(make_formula(modifyList(MODELS[[id]],list(ar=FALSE))),data=train,family=family_of(MODELS[[id]]),prior=pri,threads=threading(2)),code)
+      cd<-cast_data(train$cast_f);say(sprintf("   threaded AR(1) code OK: %d lines, reduce_sum over %d casts",length(strsplit(tc,"\n")[[1]]),cd$Ncast))}}
   print(form);print(pri)
   for(p in c("cmdstanr","priorsense","ggplot2"))say(p,"installed:",requireNamespace(p,quietly=TRUE))
   if(requireNamespace("cmdstanr",quietly=TRUE)){if(nzchar(env("CMDSTAN","")))cmdstanr::set_cmdstan_path(env("CMDSTAN",""));say("CmdStan",as.character(cmdstanr::cmdstan_version()))}
@@ -95,10 +97,31 @@ if(MODE=="fit") {
   args<-list(formula=form,data=train,family=family_of(m),prior=pri,backend=backend,chains=chains,cores=chains,
     iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),init=0,seed=1234,refresh=20,
     control=list(adapt_delta=as.numeric(env("ADAPT_DELTA","0.95")),max_treedepth=as.integer(env("TREEDEPTH","12"))))
-  if(backend=="cmdstanr"){if(threads>0)args$threads<-threading(threads)
-    args$output_dir<-file.path(OUT_DIR,"fits",paste0(MODEL,"_csv"));dir.create(args$output_dir,showWarnings=FALSE)}
-  fit<-do.call(brm,args);rm(args)
+  TAG<-env("TAG","");csvdir<-file.path(OUT_DIR,"fits",paste0(MODEL,TAG,"_csv"));dir.create(csvdir,showWarnings=FALSE)
+  # AR(1) models cannot use brms's own threading: THREADS > 0 uses the threaded AR(1) code (p_thread.R),
+  # THREADS = 0 plain brms with one core per chain.
+  thr_ar<-m$ar&&threads>0
+  say(sprintf("fit %s: %d chains, %s",MODEL,chains,if(thr_ar)sprintf("threaded AR(1) code, %d threads per chain",threads) else if(threads>0)sprintf("brms threading, %d threads per chain",threads) else "plain brms, one core per chain"))
+  if(thr_ar) {
+    fit<-fit_threaded_ar(form,make_formula(modifyList(m,list(ar=FALSE))),train,family_of(m),pri,threads,chains,args$iter,args$warmup,args$control,csvdir,backend=backend);rm(args)
+  } else {
+    if(backend=="cmdstanr"){if(threads>0)args$threads<-threading(threads);args$output_dir<-csvdir}
+    fit<-do.call(brm,args);rm(args)
+  }
   secs<-proc.time()[["elapsed"]]-t0
+  if(env("BENCH","0")=="1") {   # speed test: seconds per 1000 gradient evaluations (leapfrog steps), then stop
+    # Read straight from the CmdStan CSV files (same for both setups): elapsed warm-up / sampling time per chain,
+    # and the leapfrog steps of the saved (post-warm-up) draws, so time and steps come from the same phase.
+    cf<-list.files(csvdir,"\\.csv$",full.names=TRUE)
+    tm<-t(sapply(cf,function(f){l<-readLines(f);h<-l[startsWith(l,"#")]
+      g<-function(w)as.numeric(sub("^#\\s*(Elapsed Time:)?\\s*([0-9.eE+-]+) seconds.*$","\\2",grep(paste0("seconds \\(",w,"\\)"),h,value=TRUE)[1]))
+      d<-utils::read.csv(text=l[!startsWith(l,"#")]);c(warm=g("Warm-up"),samp=g("Sampling"),lf=sum(d$n_leapfrog__),depth=mean(d$treedepth__))}))
+    b<-data.frame(model=MODEL,setup=if(thr_ar)"threaded AR(1)" else "plain brms",threads_per_chain=max(threads,1),chains=chains,cpus=suppressWarnings(as.integer(env("SLURM_CPUS_PER_TASK","NA"))),
+      node=Sys.info()[["nodename"]],cpu=tryCatch(sub("^.*:\\s*","",grep("^model name",readLines("/proc/cpuinfo"),value=TRUE)[1]),error=function(e)NA),rows=nrow(train),casts=nlevels(train$cast_f),iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),csv_files=nrow(tm),
+      wall_min=round(secs/60,1),warmup_min_mean=round(mean(tm[,"warm"])/60,1),sampling_min_mean=round(mean(tm[,"samp"])/60,1),
+      leapfrog_per_chain=round(mean(tm[,"lf"])),mean_treedepth=round(mean(tm[,"depth"]),2),sec_per_1000_leapfrog=round(1000*sum(tm[,"samp"])/sum(tm[,"lf"]),2))
+    write.csv(b,file.path(OUT_DIR,"diag",paste0(MODEL,"_bench",TAG,".csv")),row.names=FALSE);say("BENCH");print(b,row.names=FALSE);quit(save="no")
+  }
   invisible(posterior::as_draws_array(fit));saveRDS(fit,fit_file)
   say(sprintf("fitted in %.1f h; saved %s",secs/3600,fit_file))
   np<-nuts_params(fit);sm<-posterior::summarise_draws(posterior::as_draws_array(fit),"rhat","ess_bulk","ess_tail")
@@ -107,7 +130,7 @@ if(MODE=="fit") {
     min_ess_bulk=round(min(sm$ess_bulk,na.rm=TRUE)),min_ess_tail=round(min(sm$ess_tail,na.rm=TRUE)),
     divergences=sum(np$Value[np$Parameter=="divergent__"]),treedepth_hits=sum(np$Value[np$Parameter=="treedepth__"]>=as.integer(env("TREEDEPTH","12"))))
   write.csv(dg,file.path(OUT_DIR,"diag",paste0(MODEL,"_diagnostics.csv")),row.names=FALSE);print(dg,row.names=FALSE)
-  key<-c(intersect(c("ar[1]","nu","b_Intercept","b_sigma_Intercept"),sm$variable),grep("^sd_(date|cast)_f__",sm$variable,value=TRUE))
+  key<-c(intersect(c("ar[1]","nu","b_Intercept","b_sigma_Intercept"),sm$variable),grep("^sd_(date|cast|cruise)_f__",sm$variable,value=TRUE))
   print(as.data.frame(posterior::summarise_draws(posterior::as_draws_array(fit,variable=key))),digits=3)
   write.csv(as.data.frame(sm[order(-sm$rhat),][1:min(30,nrow(sm)),]),file.path(OUT_DIR,"diag",paste0(MODEL,"_worst_rhat.csv")),row.names=FALSE)
   rm(sm,np);invisible(gc())

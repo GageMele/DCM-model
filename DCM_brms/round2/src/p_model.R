@@ -4,15 +4,20 @@ RS<-paste0("Rs",2:8,collapse=" + ")   # sum-to-zero Region coding (8 regions)
 # Date and cast effects. EFFECTS=bumps (default): a smooth random depth profile per date and per cast,
 # 6 Gaussian bumps (centres BUMP_C, width BUMP_W m) times a10 (anchored at the surface), one SD per
 # bump (round 14). EFFECTS=slope: anchored offset a10 + slope a10_s (rounds 12-13). SDs separate for
-# each level of EFF_BY (Ocean, default, or Region).
-EFFECTS<-env("EFFECTS","bumps");EFF_BY<-env("EFF_BY","Ocean");BUMP_C<-c(30,55,80,105,130,155);BUMP_W<-20
+# each level of EFF_BY (Region, default since round 14, or Ocean).
+EFFECTS<-env("EFFECTS","bumps");EFF_BY<-env("EFF_BY","Region");BUMP_C<-c(30,55,80,105,130,155);BUMP_W<-20   # Region won round 14 (G4r)
 EFF<-if(EFFECTS=="bumps")paste0("e",seq_along(BUMP_C)) else c("a10","a10_s")
 if(!EFFECTS%in%c("bumps","slope")||!EFF_BY%in%c("Ocean","Region"))stop("EFFECTS must be bumps or slope, EFF_BY Ocean or Region")
 RE_TXT<-sprintf("+ (0 + %s || gr(date_f, by = %s)) + (0 + %s || gr(cast_f, by = %s))",paste(EFF,collapse=" + "),EFF_BY,paste(EFF,collapse=" + "),EFF_BY)
+# Cruise random profile (CRUISE=1, default; round 17 model BC): each Region visit of a Pacific cruise gets its own
+# 6-bump profile shift (covariates p1..p6 = the bumps on Pacific rows, 0 in the Red Sea, which has one cruise per Region).
+CRUISE<-env("CRUISE","1")=="1";if(CRUISE&&EFFECTS!="bumps")stop("CRUISE=1 needs EFFECTS=bumps")
+PCOL<-paste0("p",seq_along(BUMP_C));CRU_RE<-sprintf("(0 + %s || cruise_f)",paste(PCOL,collapse=" + "))
+PACIFIC<-c("NWHI","Samoa","Mariana","Hawiian","Equatorial","Pacific")
 IS_M<-as.integer(env("IS_M","200"))   # importance samples per cast and draw (Student-t held-out elpd)
 MU<-paste(RS,"+ s(depth, by = Region, k = 15, bs = 'cr') + s(dT, by = Ocean, k = 8, bs = 'ps', m = c(2, 1)) + s(depth, by = dT_RS, k = 10, bs = 'cr') + s(depth, by = dT_P, k = 10, bs = 'cr')",
   "+ s(ldist, by = Ocean, k = 5, bs = 'ps', m = c(2, 1)) + s(depth, by = ld_RS, k = 8, bs = 'cr') + s(depth, by = ld_P, k = 8, bs = 'cr')",
-  RE_TXT)
+  RE_TXT,if(CRUISE)paste("+",CRU_RE) else "")
 SIG<-paste("sigma ~",RS,"+ s(depth, by = Region, k = 8, bs = 'cr')")
 ARX<-" + ar(time = depth, gr = cast_f, p = 1)"
 P_C<-c("normal(0, 5)|b","student_t(3, 0, 2.5)|Intercept","student_t(3, 0, 1)|sd","student_t(3, 0, 2.5)|sds",
@@ -29,7 +34,8 @@ prep<-function(d,regs,oce) {
   for(k in seq_along(regs)[-1])d[[paste0("Rs",k)]]<-as.numeric(d$Region==regs[k])-as.numeric(d$Region==regs[1])
   rs<-as.character(d$Ocean)=="RedSea";d$dT_RS<-d$dT*rs;d$dT_P<-d$dT*!rs;d$ld_RS<-d$ldist*rs;d$ld_P<-d$ldist*!rs
   for(j in seq_along(BUMP_C))d[[paste0("e",j)]]<-d$a10*exp(-0.5*((d$depth-BUMP_C[j])/BUMP_W)^2)
-  d$date_f<-factor(d$date_g);d$cast_f<-factor(d$cast_g)
+  d$date_f<-factor(d$date_g);d$cast_f<-factor(d$cast_g);d$cruise_f<-factor(d$cruise_g)
+  for(j in seq_along(BUMP_C))d[[PCOL[j]]]<-d[[paste0("e",j)]]*!rs
   d<-d[order(d$cast_g,d$depth),,drop=FALSE];d$pos<-ave(d$depth,d$cast_g,FUN=seq_along)   # row number within the cast (AR order)
   d
 }
@@ -44,12 +50,16 @@ re_var<-function(dm,levs,coef){V<-matrix(0,nrow(dm),length(levs));cn<-colnames(d
     nm<-cn[startsWith(cn,paste0(pre,":"))&clean(sub("^[^:]*:","",cn))==clean(paste0(EFF_BY,levs[i]))];if(!length(nm))nm<-intersect(pre,cn)
     if(!length(nm))stop(sprintf("no SD found for %s %s in %s",g,coef,levs[i]));V[,i]<-V[,i]+as.numeric(dm[,nm[1]])^2}
   V}
-draw_parts<-function(fit,m,nd,ids) {
+# cruise = "known": the cast's cruise effect is in eta (held-out casts of cruises in the training data; a cruise
+# absent from training gets a new effect drawn per draw); "new": a new cruise, its variance added to V (Pacific).
+draw_parts<-function(fit,m,nd,ids,cruise="known") {
   vars<-posterior::variables(fit);levs<-levels(nd[[EFF_BY]])
-  dm<-posterior::as_draws_matrix(fit,variable=grep("^(sd_(date|cast)_f__|nu$|ar\\[1\\]$)",vars,value=TRUE))[ids,,drop=FALSE]
+  dm<-posterior::as_draws_matrix(fit,variable=grep("^(sd_(date|cast|cruise)_f__|nu$|ar\\[1\\]$)",vars,value=TRUE))[ids,,drop=FALSE]
   g<-function(v)if(v%in%colnames(dm))as.numeric(dm[,v]) else rep(0,length(ids))
   V<-array(0,c(length(ids),length(levs),length(EFF)));for(k in seq_along(EFF))V[,,k]<-re_var(dm,levs,EFF[k])
-  list(eta=brms::posterior_linpred(fit,newdata=nd,re_formula=NA,dpar="mu",incl_autocor=FALSE,draw_ids=ids),
+  if(CRUISE&&cruise=="new"){pg<-which(levs%in%PACIFIC);for(k in seq_along(EFF)){v<-g(sprintf("sd_cruise_f__%s",PCOL[k]))^2;for(i in pg)V[,i,k]<-V[,i,k]+v}}
+  rf<-if(CRUISE&&cruise=="known")as.formula(paste("~",CRU_RE)) else NA
+  list(eta=brms::posterior_linpred(fit,newdata=nd,re_formula=rf,allow_new_levels=TRUE,sample_new_levels="gaussian",dpar="mu",incl_autocor=FALSE,draw_ids=ids),
     sigma=brms::posterior_linpred(fit,newdata=nd,re_formula=NA,dpar="sigma",transform=TRUE,draw_ids=ids),
     nu=if(m$family=="student")g("nu") else rep(Inf,length(ids)),phi=if(m$ar)g("ar[1]") else rep(0,length(ids)),
     V=V,grp=as.integer(nd[[EFF_BY]]),Z=as.matrix(nd[,EFF,drop=FALSE]))
@@ -128,7 +138,7 @@ curve_draws<-function(fit,m,pool,ids) {
   S<-length(ids);eta<-matrix(NA_real_,S,length(G));exc<-array(NA_real_,c(S,length(G),length(KGRID)));qnt<-array(NA_real_,c(S,length(G),length(QP)))
   lk<-log(KGRID);ord<-order(gi);gs<-split(seq_along(gi),gi)
   for(ch in split(seq_len(S),ceiling(seq_len(S)/50))) {   # 50 draws at a time (memory)
-    p<-draw_parts(fit,m,pool,ids[ch])
+    p<-draw_parts(fit,m,pool,ids[ch],cruise="new")
     for(a in seq_along(ch)){s<-ch[a]
       eta[s,]<-as.numeric(rowsum(p$eta[a,],gi,reorder=TRUE))/cnt
       Y<-sim_profiles(p,a,pool,NREP)
