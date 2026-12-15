@@ -26,6 +26,11 @@
 # Settings: MODEL, FIT_ID, FRAC (100), SEED, SUB_DIR, POOL (primary_p100_all), FAMILY (gaussian), CHAINS (4),
 # THREADS (per chain; threaded AR(1) code), ITER (total per chain), WARMUP, ADAPT_DELTA (0.95), TREEDEPTH (12),
 # CURVE_DRAWS (400), NREP (5), NEAR_KM ("2 5"), SAVE_DRAWS (1 = save curve draws), SUBSAMPLE_CASTS (tests only).
+# Depth binning (100_brms4_bins.sh, Gage 15 Dec: is the speed-up worth it?): BIN (1 = every 1 m row; 5 or 10 = fit each
+# cast's bins of BIN m from 10 m) and BIN_HOW (gmean = mean of log(chl / surface) over the bin's rows, i.e. the geometric
+# mean ratio, other columns averaged, depth = mean depth; mid = the single 1 m row at the bin centre). Only the training
+# rows are binned: every score and curve is still computed for every 1 m row, with the AR(1) coefficient converted to
+# one metre (phi_1m = phi_bin^(1 / BIN)). COMPARE_DIRS (collate): results folders of other runs to compare with.
 options(warn=1,width=220)
 env<-function(n,d)Sys.getenv(n,d)
 DATA_DIR<-env("DATA_DIR","data");OUT_DIR<-env("OUT_DIR","brms4_results");CTD_INPUT<-env("CTD_INPUT","data/raw/CTD_NOAA_WHOI_KAUST.csv")
@@ -39,4 +44,5 @@ KGRID<-c(1.1,1.25,1.5,2,2.5,3,4,5,6,8,10,15,20,30,50)   # chl / surface threshol
 K6<-match(c(1.5,2,3,4,5,6),KGRID)
 QP<-c(0.05,0.25,0.5,0.75,0.95)
 THIN<-1L
+BIN<-as.integer(env("BIN","1"));BIN_HOW<-env("BIN_HOW","gmean")
 lse<-function(x){m<-max(x);if(!is.finite(m))return(m);m+log(sum(exp(x-m)))}

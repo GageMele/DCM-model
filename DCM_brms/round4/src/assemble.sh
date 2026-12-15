@@ -1,7 +1,10 @@
 #!/bin/bash
-# Rebuilds brms4.R and 98_brms4.sh from the sources here.
+# Rebuilds brms4.R and the installers from the sources here. 98_brms4.sh (1 m, run 15 Dec with brms4.R md5
+# d555b29abc191b5d28ee6e0d3b2ec397, repo commit ea4fe0a) is left as run; this builds the binned copy.
 set -e; cd "$(dirname "$0")"
 cat p4_head.R p_data.R p4_model.R p_thread.R p4_run.R > brms4.R
 m=$(md5sum brms4.R | cut -d' ' -f1)
-{ cat p4_install_head.sh brms4.R p4_install_tail.sh; } | sed "s/__MD5__/$m/" > ../98_brms4.sh
+{ cat p4b_install_head.sh brms4.R p4b_install_tail.sh; } | sed "s/__MD5__/$m/" > ../100_brms4_bins.sh
+sed -e 's#logs/latest_brms4_run.txt#logs/latest_brms4_bins_run.txt#g' -e 's#brms round 4 progress#brms round 4 binned-copy progress#' -e 's#no brms4 run found#no binned brms4 run found#' \
+  -e 's#dcm-b4|#dcm-b4b|#;s#"JOBID|dcm-b4"#"JOBID|dcm-b4b"#' -e 's#(no brms4 jobs#(no binned brms4 jobs#' ../99_brms4_status.sh > ../101_brms4_bins_status.sh
 echo "brms4.R md5 $m"

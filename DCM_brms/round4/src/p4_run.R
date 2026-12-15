@@ -34,89 +34,126 @@ plot_exc<-function(ex,obs,file,title,ks=c(1.5,3,6,10)) {   # P(chl / surface > k
 }
 
 # ---------------------------------------------------------------- collate (no data needed)
-rd<-function(p){f<-list.files(file.path(OUT_DIR,"diag"),pattern=p,full.names=TRUE);if(!length(f))return(NULL);do.call(rbind,lapply(f,read.csv,stringsAsFactors=FALSE,check.names=FALSE))}
+# Reads this run's results and, with COMPARE_DIRS, other runs' results folders (e.g. the 1 m run when collating the
+# binned run). Fit ids are unique across runs (binned fits end in _b5gm, _b10mid, ...).
+DIRS<-unique(c(OUT_DIR,Filter(nzchar,strsplit(env("COMPARE_DIRS","")," +")[[1]])))
+rbf<-function(l){l<-Filter(Negate(is.null),l);if(!length(l))return(NULL);cn<-unique(unlist(lapply(l,names)))
+  do.call(rbind,lapply(l,function(x){for(c in setdiff(cn,names(x)))x[[c]]<-NA;x[cn]}))}
+rd<-function(p)rbf(lapply(DIRS,function(D){f<-list.files(file.path(D,"diag"),pattern=p,full.names=TRUE);if(!length(f))return(NULL)
+  x<-rbf(lapply(f,read.csv,stringsAsFactors=FALSE,check.names=FALSE));x$dir<-D;x}))
 if(MODE=="collate") {
   sf<-file.path(OUT_DIR,"collate_summary.txt");zz<-file(sf,"w");sink(zz,split=TRUE)
-  cat("brms round 4 collate,",format(Sys.time(),"%Y-%m-%d %H:%M UTC",tz="UTC"),"\n")
+  cat("brms round 4 collate,",format(Sys.time(),"%Y-%m-%d %H:%M UTC",tz="UTC"),"\nresults folders:",DIRS,"\n")
   dg<-rd("_diagnostics\\.csv$");if(is.null(dg)){cat("no finished fits yet\n");sink();close(zz);quit(save="no")}
+  if(is.null(dg$bin))dg$bin<-NA;if(is.null(dg$bin_how))dg$bin_how<-NA
+  dg$bin[is.na(dg$bin)]<-1;dg$bin_how[is.na(dg$bin_how)|dg$bin<=1]<-"none"
+  dg$setting<-ifelse(dg$bin<=1,"1 m",paste0(dg$bin," m ",ifelse(dg$bin_how=="gmean","mean","mid")))
+  SET<-c("1 m",sort(setdiff(unique(dg$setting),"1 m")));dg$setting<-factor(dg$setting,levels=SET);multi<-length(SET)>1
+  dg$cpu_hours<-round(dg$hours*dg$chains*dg$threads,1)
+  FDIR<-setNames(dg$dir,dg$fit)
+  cur<-function(f,s){D<-FDIR[f];if(is.na(D))return(NULL);p<-file.path(D,"curves",paste0(f,s));if(!file.exists(p))return(NULL);read.csv(p,stringsAsFactors=FALSE)}
   lab<-function(d)ifelse(d$frac>=100,sprintf("100%% (%d)",d$iter-d$warmup),sprintf("%d%%",d$frac))
-  dg<-dg[order(dg$model,-dg$frac,dg$seed,dg$iter),]
-  cat("\n== diagnostics (iter/warmup per chain; treedepth_hits of 4 x sampling draws; max R-hat < 1.01 and ESS > 400 are the usual targets)\n");print(dg,row.names=FALSE)
-  gp<-rd("_gap\\.csv$");pk<-rd("_peaks\\.csv$");pr<-rd("_params\\.csv$");fails<-list.files(file.path(OUT_DIR,"diag"),pattern="_FAILED\\.txt$")
-  if(length(fails)){cat("\n== FAILED post steps:\n");for(f in fails)cat(f,":",readLines(file.path(OUT_DIR,"diag",f)),"\n")}
-  out<-list()
+  dg$label<-lab(dg);dg<-dg[order(dg$model,dg$setting,-dg$frac,dg$seed,dg$iter),]
+  KEY<-c("fit","model","setting","label","frac","seed","iter","warmup","hours","cpu_hours")
+  cat("\n== diagnostics (iter/warmup per chain; treedepth_hits of all sampling draws; max R-hat < 1.01 and ESS > 400 are the usual targets)\n")
+  print(dg[,setdiff(names(dg),c("dir","bin","bin_how","label"))],row.names=FALSE)
+  gp<-rd("_gap\\.csv$");pk<-rd("_peaks\\.csv$");pr<-rd("_params\\.csv$")
+  for(D in DIRS){fails<-list.files(file.path(D,"diag"),pattern="_FAILED\\.txt$");if(length(fails)){cat("\n== FAILED post steps in",D,":\n");for(f in fails)cat(f,":",readLines(file.path(D,"diag",f)),"\n")}}
+  # reference fit of a model: 1 m, all casts, longest run (else the longest all-cast fit in any setting)
+  ref_of<-function(mo){d<-dg[dg$model==mo&dg$frac>=100,];if(!nrow(d))return(NA);d1<-d[d$setting=="1 m",];if(nrow(d1))d<-d1;d$fit[which.max(d$iter)]}
+  REF<-vapply(unique(dg$model),ref_of,"")
+  out<-list();fm<-function(x)sprintf("%.4f [%.4f, %.4f]",x[,1],x[,2],x[,3]);f3<-function(v)c(mean=mean(v),min=min(v),max=max(v))
   if(!is.null(gp)) {
-    gp$label<-lab(gp)
-    w<-reshape(gp[gp$scope=="all cells",c("fit","model","label","seed","set","gap")],idvar=c("fit","model","label","seed"),timevar="set",direction="wide")
-    names(w)<-sub("^gap\\.","gap_",names(w))
+    gp<-merge(gp[,c("fit","scope","set","cells","gap")],dg[,KEY],by="fit")
+    w<-reshape(gp[gp$scope=="all cells",c(KEY,"set","gap")],idvar=KEY,timevar="set",direction="wide");names(w)<-sub("^gap\\.","gap_",names(w))
     for(sc in c("Pacific 20-60 m","Pacific 100-150 m","Red Sea 30-130 m")){x<-gp[gp$scope==sc&gp$set=="all",c("fit","gap")];names(x)[2]<-paste0("all_",gsub("[^A-Za-z0-9]+","_",sc));w<-merge(w,x,by="fit",all.x=TRUE)}
-    w<-w[order(w$model,w$label,w$seed),];num<-sapply(w,is.numeric);w[num]<-lapply(w[num],function(v)round(v,4))
-    cat("\n== yardstick (mean |pred - obs| of P(> 1.5 ... 6x) over Region x 1 m depth cells; lower is better).\n   gap_train = the casts the fit used, gap_held = the casts it did not see (subsets only; fewer casts per cell, so noisier observed shares), gap_all = all 1080 casts\n")
-    print(w[,setdiff(names(w),"fit")],row.names=FALSE);write.csv(w,file.path(OUT_DIR,"yardstick_all_fits.csv"),row.names=FALSE);out$yard<-w
-    a<-aggregate(cbind(gap_train,gap_all)~model+label,w,function(v)c(mean=mean(v),min=min(v),max=max(v)))
-    cat("\n== yardstick by model and data amount (mean [min, max] over the 3 subsets)\n")
-    fm<-function(x)sprintf("%.4f [%.4f, %.4f]",x[,1],x[,2],x[,3]);print(data.frame(model=a$model,data=a$label,gap_train=fm(a$gap_train),gap_all=fm(a$gap_all)),row.names=FALSE)
-    if("gap_held"%in%names(w)&&any(is.finite(w$gap_held))){h<-aggregate(gap_held~model+label,w,function(v)c(mean=mean(v),min=min(v),max=max(v)))
-      cat("   left-out casts:\n");print(data.frame(model=h$model,data=h$label,gap_held=fm(h$gap_held)),row.names=FALSE)}
+    if(is.null(w$gap_held))w$gap_held<-NA
+    w<-w[order(w$model,w$setting,w$label,w$seed),];num<-sapply(w,is.numeric);w2<-w;w2[num]<-lapply(w2[num],function(v)round(v,4))
+    cat("\n== yardstick (mean |pred - obs| of P(> 1.5 ... 6x) over Region x 1 m depth cells, always scored on the 1 m data; lower is better).\n   gap_train = the casts the fit used, gap_held = the casts it did not see (subsets only; fewer casts per cell, so noisier observed shares), gap_all = all 1080 casts\n")
+    print(w2[,setdiff(names(w2),c("fit","frac","iter","warmup","cpu_hours"))],row.names=FALSE);write.csv(w,file.path(OUT_DIR,"yardstick_all_fits.csv"),row.names=FALSE);out$yard<-w
+    a<-aggregate(cbind(gap_train,gap_all)~model+setting+label,w,f3)
+    cat("\n== yardstick by model, setting and data amount (mean [min, max] over the subsets)\n");print(data.frame(model=a$model,setting=a$setting,data=a$label,gap_train=fm(a$gap_train),gap_all=fm(a$gap_all)),row.names=FALSE)
+    if(any(is.finite(w$gap_held))){h<-aggregate(gap_held~model+setting+label,w,f3);cat("   left-out casts:\n");print(data.frame(model=h$model,setting=h$setting,data=h$label,gap_held=fm(h$gap_held)),row.names=FALSE)}
   }
-  # Stability: each fit's all-cast P(> 1.5 ... 6x) and typical curve against the model's reference (100%, longest run).
-  ref_of<-function(mo){d<-dg[dg$model==mo&dg$frac>=100,];if(!nrow(d))return(NA);d$fit[which.max(d$iter)]}
-  rdc<-function(f,s)read.csv(file.path(OUT_DIR,"curves",paste0(f,s)),stringsAsFactors=FALSE)
+  # Stability: each fit's all-cast P(> 1.5 ... 6x) and typical curve against the model's reference fit.
   st<-list()
-  for(mo in unique(dg$model)){rf<-ref_of(mo);if(is.na(rf)||!file.exists(file.path(OUT_DIR,"curves",paste0(rf,"_insample.csv"))))next
-    ri<-rdc(rf,"_insample.csv");ri<-ri[ri$set=="all",];rt<-rdc(rf,"_own_typical.csv")
-    for(f in dg$fit[dg$model==mo]){p<-file.path(OUT_DIR,"curves",paste0(f,"_insample.csv"));q<-file.path(OUT_DIR,"curves",paste0(f,"_own_typical.csv"));if(!file.exists(p)||!file.exists(q))next
-      a<-rdc(f,"_insample.csv");a<-a[a$set=="all",];j<-merge(a,ri,by=c("Region","depth","threshold"));t<-merge(rdc(f,"_own_typical.csv"),rt,by=c("Region","depth"))
-      st[[f]]<-data.frame(fit=f,model=mo,reference=rf,dP_mean=mean(abs(j$pred.x-j$pred.y)),dP_max=max(abs(j$pred.x-j$pred.y)),
-        dtyp_pct_mean=100*mean(abs(t$typical_ratio.x/t$typical_ratio.y-1)),dtyp_pct_max=100*max(abs(t$typical_ratio.x/t$typical_ratio.y-1)))}}
-  if(length(st)){st<-do.call(rbind,st);st<-merge(st,dg[,c("fit","frac","seed","iter","warmup")],by="fit");st$label<-lab(st);st<-st[order(st$model,-st$frac,st$seed,st$iter),]
-    num<-sapply(st,is.numeric);s2<-st;s2[num]<-lapply(s2[num],function(v)round(v,4))
-    cat("\n== stability against the model's reference fit (100% of casts, longest run): dP = |P(> 1.5 ... 6x) - reference| over Region x depth cells (all 1080 casts);\n   dtyp = |typical-cast ratio / reference - 1| in % (own distance)\n")
-    print(s2[,c("model","label","seed","reference","dP_mean","dP_max","dtyp_pct_mean","dtyp_pct_max")],row.names=FALSE);write.csv(st,file.path(OUT_DIR,"stability_all_fits.csv"),row.names=FALSE);out$stab<-st}
+  for(mo in names(REF)){rf<-REF[[mo]];ri<-cur(rf,"_insample.csv");rt<-cur(rf,"_own_typical.csv");if(is.null(ri)||is.null(rt))next;ri<-ri[ri$set=="all",]
+    for(f in dg$fit[dg$model==mo]){a<-cur(f,"_insample.csv");t0<-cur(f,"_own_typical.csv");if(is.null(a)||is.null(t0))next
+      a<-a[a$set=="all",];j<-merge(a,ri,by=c("Region","depth","threshold"));tj<-merge(t0,rt,by=c("Region","depth"))
+      st[[f]]<-data.frame(fit=f,reference=rf,dP_mean=mean(abs(j$pred.x-j$pred.y)),dP_max=max(abs(j$pred.x-j$pred.y)),
+        dtyp_pct_mean=100*mean(abs(tj$typical_ratio.x/tj$typical_ratio.y-1)),dtyp_pct_max=100*max(abs(tj$typical_ratio.x/tj$typical_ratio.y-1)))}}
+  if(length(st)){st<-merge(do.call(rbind,st),dg[,KEY],by="fit");st<-st[order(st$model,st$setting,-st$frac,st$seed,st$iter),]
+    s2<-st;num<-sapply(s2,is.numeric);s2[num]<-lapply(s2[num],function(v)round(v,4))
+    cat("\n== stability against the model's reference fit (1 m, all casts, longest run): dP = |P(> 1.5 ... 6x) - reference| over Region x depth cells (all 1080 casts);\n   dtyp = |typical-cast ratio / reference - 1| in % (own distance)\n")
+    print(s2[,c("model","setting","label","seed","reference","dP_mean","dP_max","dtyp_pct_mean","dtyp_pct_max")],row.names=FALSE);write.csv(st,file.path(OUT_DIR,"stability_all_fits.csv"),row.names=FALSE);out$stab<-st}
+  if(multi) {   # binning: speed and cost against the 1 m twin (same model, data amount, subset and run length)
+    b<-dg[,KEY];if(!is.null(out$yard))b<-merge(b,out$yard[,c("fit","gap_all")],by="fit",all.x=TRUE);if(!is.null(out$stab))b<-merge(b,out$stab[,c("fit","dP_mean")],by="fit",all.x=TRUE)
+    one<-b[b$setting=="1 m",c("model","frac","seed","iter","hours")];names(one)[5]<-"hours_1m";b<-merge(b,one,by=c("model","frac","seed","iter"),all.x=TRUE);b$speedup<-b$hours_1m/b$hours
+    a<-do.call(rbind,lapply(split(b,list(b$model,b$setting,b$label),drop=TRUE),function(x)data.frame(model=x$model[1],setting=x$setting[1],data=x$label[1],fits=nrow(x),
+      hours=round(mean(x$hours),2),cpu_hours=round(mean(x$cpu_hours),1),speedup_vs_1m=round(mean(x$speedup,na.rm=TRUE),1),gap_all=round(mean(x$gap_all,na.rm=TRUE),4),dP_vs_1m_ref=round(mean(x$dP_mean,na.rm=TRUE),4))))
+    a<-a[order(a$model,a$data,a$setting),];cat("\n== binning: wall hours per fit, CPU hours (hours x chains x threads), speed-up against the paired 1 m fit, yardstick on all casts,\n   and mean |P - P(1 m reference)| (means over the subsets)\n");print(a,row.names=FALSE)
+    write.csv(b,file.path(OUT_DIR,"binning_all_fits.csv"),row.names=FALSE);out$bin<-b}
   if(!is.null(pk)) {
-    pk<-merge(pk,dg[,c("fit","model","frac","seed","iter","warmup")],by="fit");pk$label<-lab(pk);write.csv(pk,file.path(OUT_DIR,"peaks_all_fits.csv"),row.names=FALSE)
+    pk<-merge(pk[,setdiff(names(pk),"dir")],dg[,KEY],by="fit");write.csv(pk,file.path(OUT_DIR,"peaks_all_fits.csv"),row.names=FALSE)
     for(cv in unique(pk$curve)){x<-pk[pk$curve==cv,]
-      r<-x[x$fit%in%vapply(unique(x$model),ref_of,""),];if(nrow(r)){
+      r<-x[x$fit%in%REF,];if(nrow(r)){
         cat(sprintf("\n== typical-cast DCM (%s), reference fits: peak ratio [90%% interval] @ depth; FWHM m; integrated excess (ratio - 1) x m over 10-150 m\n",cv))
         r$cell<-sprintf("%.2f [%.2f,%.2f] @%.0f m; %.0f m; %.0f",r$peak_ratio,r$peak_ratio_q05,r$peak_ratio_q95,r$peak_depth,r$fwhm,r$excess)
         print(reshape(r[,c("Region","model","cell")],idvar="Region",timevar="model",direction="wide"),row.names=FALSE)}
-      s<-x[x$frac<100,];if(nrow(s)){a<-aggregate(peak_ratio~model+label+Region,s,function(v)sprintf("%.2f-%.2f",min(v),max(v)))
-        cat(sprintf("   (%s) range of the posterior-mean peak ratio over the 3 subsets:\n",cv));a$ml<-paste(a$model,a$label)
-        print(reshape(a[,c("Region","ml","peak_ratio")],idvar="Region",timevar="ml",direction="wide"),row.names=FALSE)}}
+      a<-aggregate(peak_ratio~model+setting+label+Region,x,function(v)if(length(v)==1)sprintf("%.2f",v) else sprintf("%.2f-%.2f",min(v),max(v)))
+      a$row<-paste(a$model,a$setting,a$label);cat(sprintf("   (%s) posterior-mean peak ratio of every fit group (range over the subsets):\n",cv))
+      print(reshape(a[,c("row","Region","peak_ratio")],idvar="row",timevar="Region",direction="wide"),row.names=FALSE)}
   }
-  if(!is.null(pr)){pr<-merge(pr,dg[,c("fit","model","frac","seed","iter","warmup")],by="fit");pr$label<-lab(pr)
+  if(!is.null(pr)){pr<-merge(pr[,setdiff(names(pr),"dir")],dg[,KEY],by="fit")
     k<-pr[grepl("^(sd_(date|ry)_f__|ar\\[1\\]|nu$)",pr$variable),];k$v<-sub("^sd_date_f__a10:","date SD ",sub("^sd_ry_f__a10$","Region x year SD",k$variable))
-    w<-reshape(k[,c("fit","model","label","seed","v","mean")],idvar=c("fit","model","label","seed"),timevar="v",direction="wide");names(w)<-sub("^mean\\.","",names(w))
-    w<-w[order(w$model,w$label,w$seed),];num<-sapply(w,is.numeric);w[num]<-lapply(w[num],function(v)round(v,3))
-    cat("\n== random-effect SDs and AR(1) coefficient (posterior means)\n");print(w[,setdiff(names(w),"fit")],row.names=FALSE);write.csv(pr,file.path(OUT_DIR,"params_all_fits.csv"),row.names=FALSE)}
-  if(have_gg&&!is.null(gp)) {
-    library(ggplot2);w<-out$yard;w<-merge(w,dg[,c("fit","frac")],by="fit")
-    l<-reshape(w[,c("fit","model","frac","label",grep("^gap_",names(w),value=TRUE))],direction="long",varying=grep("^gap_",names(w),value=TRUE),v.names="gap",timevar="set",times=sub("^gap_","",grep("^gap_",names(w),value=TRUE)))
-    l<-l[is.finite(l$gap),]
-    g<-ggplot(l,aes(x=frac,y=gap,colour=set,shape=label))+geom_point(size=2,position=position_dodge(width=4))+facet_wrap(~model,nrow=1)+
+    w<-reshape(k[,c("fit","model","setting","label","seed","v","mean")],idvar=c("fit","model","setting","label","seed"),timevar="v",direction="wide");names(w)<-sub("^mean\\.","",names(w))
+    w<-w[order(w$model,w$setting,w$label,w$seed),];num<-sapply(w,is.numeric);w[num]<-lapply(w[num],function(v)round(v,3))
+    cat("\n== random-effect SDs and AR(1) coefficient (posterior means; for binned fits ar[1] is between neighbouring bins, per metre = ar^(1/bin width))\n");print(w[,setdiff(names(w),"fit")],row.names=FALSE);write.csv(pr,file.path(OUT_DIR,"params_all_fits.csv"),row.names=FALSE)}
+  if(have_gg&&!is.null(out$yard)) {
+    library(ggplot2);w<-out$yard;fg<-if(multi)facet_grid(setting~model) else facet_wrap(~model,nrow=1);hh<-if(multi)3.2*length(SET)+1 else 5
+    gc_<-grep("^gap_(train|held|all)$",names(w),value=TRUE)
+    l<-reshape(w[,c("fit","model","setting","frac","label",gc_)],direction="long",varying=gc_,v.names="gap",timevar="set",times=sub("^gap_","",gc_));l<-l[is.finite(l$gap),]
+    g<-ggplot(l,aes(x=frac,y=gap,colour=set,shape=label))+geom_point(size=2,position=position_dodge(width=4))+fg+
       scale_x_continuous(breaks=c(25,50,75,100))+labs(x="% of casts used for the fit",y="mean |pred - obs| P(> 1.5 ... 6x)",colour="casts scored",shape="data (iterations)",
-        title="In-sample yardstick by data amount",subtitle="train = casts the fit used; held = casts it did not see; all = all 1080 casts")+theme_minimal(base_size=11)
-    gsave(g,"yardstick_by_fraction",w=14,h=5)
-    if(!is.null(out$stab)){g<-ggplot(out$stab,aes(x=frac,y=dP_mean,shape=label))+geom_point(size=2)+facet_wrap(~model,nrow=1)+scale_x_continuous(breaks=c(25,50,75,100))+
-        labs(x="% of casts used for the fit",y="mean |P - P(reference)|",title="Stability of P(> 1.5 ... 6x) against the 100% reference fit",shape="data (iterations)")+theme_minimal(base_size=11)
-      gsave(g,"stability_by_fraction",w=14,h=5)}
-    ty<-list();for(f in dg$fit){p<-file.path(OUT_DIR,"curves",paste0(f,"_own_typical.csv"));if(file.exists(p)){x<-read.csv(p,stringsAsFactors=FALSE);x$fit<-f;ty[[f]]<-x}}
-    if(length(ty)){ty<-merge(do.call(rbind,ty),dg[,c("fit","model","frac","seed","iter","warmup")],by="fit");ty$label<-lab(ty)
-      for(mo in unique(ty$model))for(o in names(OCEAN)){x<-ty[ty$model==mo&ty$Region%in%OCEAN[[o]],];if(!nrow(x))next;x$Region<-factor(x$Region,levels=OCEAN[[o]])
+        title="In-sample yardstick by data amount (scored on the 1 m data)",subtitle="train = casts the fit used; held = casts it did not see; all = all 1080 casts")+theme_minimal(base_size=11)
+    gsave(g,"yardstick_by_fraction",w=14,h=hh)
+    if(!is.null(out$stab)){g<-ggplot(out$stab,aes(x=frac,y=dP_mean,shape=label))+geom_point(size=2)+fg+scale_x_continuous(breaks=c(25,50,75,100))+
+        labs(x="% of casts used for the fit",y="mean |P - P(reference)|",title="Stability of P(> 1.5 ... 6x) against the 1 m all-cast reference fit",shape="data (iterations)")+theme_minimal(base_size=11)
+      gsave(g,"stability_by_fraction",w=14,h=hh)}
+    if(multi&&!is.null(out$bin)){b<-out$bin
+      g<-ggplot(b,aes(x=frac,y=hours,colour=setting))+geom_point(size=2,position=position_dodge(width=5))+facet_wrap(~model,nrow=1)+scale_y_log10()+scale_x_continuous(breaks=c(25,50,75,100))+
+        labs(x="% of casts used for the fit",y="wall hours per fit (log scale)",colour="rows fitted",title="Fit time by binning and data amount")+theme_minimal(base_size=11)
+      gsave(g,"binning_hours",w=14,h=5)
+      if(any(is.finite(b$dP_mean))){g<-ggplot(b[is.finite(b$dP_mean),],aes(x=cpu_hours,y=dP_mean,colour=setting,shape=label))+geom_point(size=2)+facet_wrap(~model,nrow=1)+scale_x_log10()+
+        labs(x="CPU hours per fit (log scale)",y="mean |P - P(1 m reference)|",colour="rows fitted",shape="data (iterations)",title="What binning buys and costs: compute against change from the 1 m reference fit")+theme_minimal(base_size=11)
+        gsave(g,"binning_tradeoff",w=14,h=5)}}
+    ty<-list();for(f in dg$fit){x<-cur(f,"_own_typical.csv");if(!is.null(x)){x$fit<-f;ty[[f]]<-x}}
+    if(length(ty)){ty<-merge(do.call(rbind,ty),dg[,KEY],by="fit")
+      for(mo in unique(ty$model))for(o in names(OCEAN)){x<-ty[ty$model==mo&ty$setting=="1 m"&ty$Region%in%OCEAN[[o]],];if(!nrow(x))next;x$Region<-factor(x$Region,levels=OCEAN[[o]])
         g<-ggplot(x,aes(x=depth,y=typical_ratio,group=fit,colour=label))+gline(0.5)+facet_wrap(~Region,ncol=3)+coord_flip()+scale_x_reverse()+scale_y_log10()+
-          labs(x="Depth (m)",y="Typical-cast chl / surface (log scale)",colour="data (iterations)",title=paste0(mo,": typical-cast curves of every fit (own distance)"),subtitle="one line per fit; subsets = 3 random cast samples each")+theme_minimal(base_size=11)
+          labs(x="Depth (m)",y="Typical-cast chl / surface (log scale)",colour="data (iterations)",title=paste0(mo,": typical-cast curves of every 1 m fit (own distance)"),subtitle="one line per fit; subsets = random cast samples")+theme_minimal(base_size=11)
         gsave(g,paste0("typical_fits_",mo,"_",o))}
-      r<-ty[ty$fit%in%vapply(unique(ty$model),ref_of,""),]
+      if(multi)for(mo in unique(ty$model))for(o in names(OCEAN)){x<-ty[ty$model==mo&ty$frac>=100&ty$Region%in%OCEAN[[o]],];if(!nrow(x))next;x$Region<-factor(x$Region,levels=OCEAN[[o]])
+        g<-ggplot(x,aes(x=depth,y=typical_ratio,group=fit,colour=setting,linetype=label))+gline(0.5)+facet_wrap(~Region,ncol=3)+coord_flip()+scale_x_reverse()+scale_y_log10()+
+          labs(x="Depth (m)",y="Typical-cast chl / surface (log scale)",colour="rows fitted",linetype="iterations",title=paste0(mo,": typical-cast curves, all-cast fits, 1 m vs binned"))+theme_minimal(base_size=11)
+        gsave(g,paste0("typical_bins_",mo,"_",o))}
+      r<-ty[ty$fit%in%REF,]
       for(o in names(OCEAN)){x<-r[r$Region%in%OCEAN[[o]],];if(!nrow(x))next;x$Region<-factor(x$Region,levels=OCEAN[[o]])
         g<-ggplot(x,aes(x=depth,colour=model,fill=model))+geom_ribbon(aes(ymin=typical_q05,ymax=typical_q95),alpha=0.12,colour=NA)+gline(0.7,aes(y=typical_ratio))+facet_wrap(~Region,ncol=3)+coord_flip()+scale_x_reverse()+scale_y_log10()+
           labs(x="Depth (m)",y="Typical-cast chl / surface (log scale)",title="Typical-cast curves, reference fit of each model (own distance, 90% bands)")+theme_minimal(base_size=11)
         gsave(g,paste0("typical_models_",o))}}
-    ins<-list();for(f in vapply(unique(dg$model),ref_of,"")){p<-file.path(OUT_DIR,"curves",paste0(f,"_insample.csv"));if(file.exists(p)){x<-read.csv(p,stringsAsFactors=FALSE);x$model<-dg$model[dg$fit==f];ins[[f]]<-x[x$set=="all",]}}
+    ins<-list();for(f in REF){x<-cur(f,"_insample.csv");if(!is.null(x)){x$model<-dg$model[dg$fit==f];ins[[f]]<-x[x$set=="all",]}}
     if(length(ins)){ins<-do.call(rbind,ins)
       for(k in c(1.5,3,6))for(o in names(OCEAN)){x<-ins[ins$threshold==k&ins$Region%in%OCEAN[[o]],];if(!nrow(x))next;x$Region<-factor(x$Region,levels=OCEAN[[o]]);b<-x[x$model==x$model[1],]
         g<-ggplot(x,aes(x=depth))+gline(0.6,aes(y=pred,colour=model))+geom_point(data=b,aes(y=obs),size=0.5)+facet_wrap(~Region,ncol=3)+coord_flip()+scale_x_reverse()+ylim(0,1)+
           labs(x="Depth (m)",y=sprintf("P(chl / surface > %gx)",k),title=sprintf("In-sample P(> %gx), reference fits (new cast, new date, own dT and distance), all casts",k),subtitle="points = observed share")+theme_minimal(base_size=11)
         gsave(g,sprintf("insample_P%g_%s",k,o))}}
+    if(multi){bi<-list();for(f in dg$fit[dg$frac>=100]){x<-cur(f,"_insample.csv");if(!is.null(x)){x<-x[x$set=="all"&x$threshold==1.5,];x$fit<-f;bi[[f]]<-x}}
+      if(length(bi)){bi<-merge(do.call(rbind,bi),dg[,KEY],by="fit")
+        for(mo in unique(bi$model))for(o in names(OCEAN)){x<-bi[bi$model==mo&bi$Region%in%OCEAN[[o]],];if(!nrow(x))next;x$Region<-factor(x$Region,levels=OCEAN[[o]]);b<-x[x$fit==x$fit[1],]
+          g<-ggplot(x,aes(x=depth))+gline(0.5,aes(y=pred,colour=setting,linetype=label,group=fit))+geom_point(data=b,aes(y=obs),size=0.5)+facet_wrap(~Region,ncol=3)+coord_flip()+scale_x_reverse()+ylim(0,1)+
+            labs(x="Depth (m)",y="P(chl / surface > 1.5x)",colour="rows fitted",linetype="iterations",title=paste0(mo,": in-sample P(> 1.5x), all-cast fits, 1 m vs binned"),subtitle="points = observed share (1 m data)")+theme_minimal(base_size=11)
+          gsave(g,sprintf("insample_bins_P1.5_%s_%s",mo,o))}}}
   }
   sink();close(zz)
   zf<-file.path(OUT_DIR,"brms4_summary.zip");old<-setwd(OUT_DIR);on.exit(setwd(old))
@@ -151,9 +188,10 @@ sub<-if(FRAC>=100)unique(all$cast_g) else {p<-file.path(SUB_DIR,sprintf("f%d_s%d
 all$set<-ifelse(all$cast_g%in%sub,"train","held")
 nsub<-as.integer(env("SUBSAMPLE_CASTS","0"))
 if(nsub>0){keep<-unlist(tapply(as.character(all$cast_g),all$Region,function(x)head(unique(x),nsub)));all<-all[all$cast_g%in%keep,,drop=FALSE];say("SMOKE TEST: pool cut to",nsub,"casts per region")}
-train<-prep(all[all$set=="train",,drop=FALSE],regs,oce);pool<-prep(all,regs,oce)
+train<-prep(bin_pool(all[all$set=="train",,drop=FALSE],BIN,BIN_HOW),regs,oce);pool<-prep(all,regs,oce)
+if(BIN>1)say(sprintf("training rows binned: %d m bins, %s (%s); scores and curves use every 1 m row of the pool",BIN,BIN_HOW,if(BIN_HOW=="mid")"the 1 m row at each bin centre" else "mean log ratio of each bin's rows"))
 say(sprintf("brms round 4: %s (%s) | fit %s | %d%% of casts%s | family %s",MODEL,m$what,FIT_ID,FRAC,if(FRAC<100)sprintf(" (subset %d)",SEED) else "",m$family))
-say(sprintf("training (every 1 m row): %d rows, %d casts, %d dates, %d Region x year levels; left out: %d casts",nrow(train),nlevels(train$cast_f),nlevels(train$date_f),nlevels(train$ry_f),length(unique(pool$cast_g[pool$set=="held"]))))
+say(sprintf("training (%s): %d rows, %d casts, %d dates, %d Region x year levels; left out: %d casts",if(BIN>1)sprintf("%d m bins, %s",BIN,BIN_HOW) else "every 1 m row",nrow(train),nlevels(train$cast_f),nlevels(train$date_f),nlevels(train$ry_f),length(unique(pool$cast_g[pool$set=="held"]))))
 say(sprintf("depth gaps inside casts: %d of %d steps are not 1 m",sum(diff(train$depth)!=1&train$pos[-1]>1),sum(train$pos>1)))
 form<-make_formula(m);pri<-make_prior(P_C)
 if(env("DRY","0")=="1") {
@@ -165,7 +203,7 @@ if(env("DRY","0")=="1") {
   if(requireNamespace("cmdstanr",quietly=TRUE)){if(nzchar(env("CMDSTAN","")))cmdstanr::set_cmdstan_path(env("CMDSTAN",""));say("CmdStan",as.character(cmdstanr::cmdstan_version()))}
   say("brms",as.character(utils::packageVersion("brms")));say("DRY run OK");quit(save="no")
 }
-meta<-data.frame(fit=FIT_ID,model=MODEL,frac=FRAC,seed=SEED,iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),stringsAsFactors=FALSE)
+meta<-data.frame(fit=FIT_ID,model=MODEL,frac=FRAC,seed=SEED,iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),bin=BIN,bin_how=if(BIN>1)BIN_HOW else "none",stringsAsFactors=FALSE)
 
 # ---------------------------------------------------------------- fit
 fit_file<-file.path(OUT_DIR,"fits",paste0(FIT_ID,".rds"))

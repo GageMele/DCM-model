@@ -40,6 +40,24 @@ prep<-function(d,regs,oce) {
 # = variance of a new date's offset (+ a new Region x year offset when yr = "new" or the level is unfitted), on the
 # effect column Z = a10.
 clean<-function(x)gsub("[^A-Za-z0-9]","",x)
+phi_1m<-function(phi)if(BIN>1)sign(phi)*abs(phi)^(1/BIN) else phi   # AR(1) fitted between neighbouring bins -> per metre
+# Bin each cast's rows into BIN m depth bins from 10 m ([10, 10 + BIN), ...); as mgcv round 22. gmean: log ratio =
+# mean log ratio of the bin's rows, every other numeric column = its mean (dT, distance, ...), depth = mean depth;
+# mid: the 1 m row nearest the bin centre (12, 17, ... m for 5 m bins; 15, 25, ... for 10 m). Derived columns are
+# rebuilt by features() / prep().
+bin_pool<-function(d,W,how) {
+  if(W<=1)return(d)
+  b<-floor((d$depth-10)/W);key<-paste(d$cast_g,b,sep="\r");g<-match(key,unique(key))
+  if(how=="mid"){tgt<-10+b*W+floor(W/2);o<-order(g,abs(d$depth-tgt),d$depth);keep<-o[!duplicated(g[o])]
+    out<-d[sort(keep),,drop=FALSE];return(out[order(out$cast_g,out$depth),,drop=FALSE])}
+  if(how!="gmean")stop("BIN_HOW must be gmean or mid")
+  first<-which(!duplicated(g));out<-d[first,,drop=FALSE]
+  for(v in names(d)[vapply(d,is.numeric,logical(1))]){x<-d[[v]];ok<-is.finite(x);s<-rowsum(ifelse(ok,x,0),g,reorder=FALSE);n<-rowsum(as.numeric(ok),g,reorder=FALSE)
+    out[[v]]<-ifelse(n[,1]>0,s[,1]/pmax(n[,1],1),NA_real_)}
+  r<-pmax(as.numeric(d$chl_norm)+1,0.01);nr<-as.numeric(table(factor(g,levels=seq_along(first))))
+  out$chl_norm<-exp(rowsum(log(r),g,reorder=FALSE)[,1]/nr)-1;out$bin_rows<-nr
+  out<-features(out);out[order(out$cast_g,out$depth),,drop=FALSE]
+}
 sd_date<-function(dm,lev,by){cn<-colnames(dm);pre<-"sd_date_f__a10"
   nm<-cn[startsWith(cn,paste0(pre,":"))&clean(sub("^[^:]*:","",cn))==clean(paste0(by,lev))];if(!length(nm))nm<-intersect(pre,cn)
   if(!length(nm))stop("no date SD found for ",by," ",lev," (columns: ",paste(grep("^sd_",cn,value=TRUE),collapse=", "),")");as.numeric(dm[,nm[1]])}
@@ -63,7 +81,7 @@ draw_parts<-function(fit,m,nd,ids,yr="known") {
     vy<-g("sd_ry_f__a10")^2;for(c in which(!known))V[,c,1]<-V[,c,1]+vy
   }
   list(eta=eta,sigma=brms::posterior_linpred(f0,newdata=nx,re_formula=NA,dpar="sigma",transform=TRUE,draw_ids=ids),
-    nu=if(m$family=="student")g("nu") else rep(Inf,S),phi=if(m$ar)g("ar[1]") else rep(0,S),V=V,grp=ci,Z=matrix(nd$a10,ncol=1))
+    nu=if(m$family=="student")g("nu") else rep(Inf,S),phi=if(m$ar)phi_1m(g("ar[1]")) else rep(0,S),V=V,grp=ci,Z=matrix(nd$a10,ncol=1))
 }
 # Simulated new profiles for the casts in nd (sorted by cast and depth, nd$pos = row in cast):
 # for draw s, nrep replicates per cast; returns an (nrow(nd) x nrep) matrix of y.
