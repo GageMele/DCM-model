@@ -84,17 +84,24 @@ draw_parts<-function(fit,m,nd,ids,yr="known") {
   # step; simulating per metre with phi_1m needs sigma_1m = sigma_bin x sqrt((1 - phi_1m^2) / (1 - phi_bin^2)) so the
   # residual variance matches the fitted bin-level process (fixed 16 Dec; before, binned fits simulated ~sqrt(BIN) x too wide).
   sg<-brms::posterior_linpred(f0,newdata=nx,re_formula=NA,dpar="sigma",transform=TRUE,draw_ids=ids)
-  pb<-if(m$ar)g("ar[1]") else rep(0,S);p1<-phi_1m(pb)
-  if(m$ar&&BIN>1)sg<-sg*sqrt(pmax(1-p1^2,1e-12)/pmax(1-pb^2,1e-12))   # length-S factor recycles over rows (draws)
-  list(eta=eta,sigma=sg,nu=if(m$family=="student")g("nu") else rep(Inf,S),phi=p1,V=V,grp=ci,Z=matrix(nd$a10,ncol=1))
+  # AR_FORM=stat: ar is already the correlation per metre and sigma the SD of each row (no conversion).
+  pb<-if(m$ar)g("ar[1]") else rep(0,S);st<-AR_FORM=="stat";p1<-if(st)pb else phi_1m(pb)
+  if(m$ar&&BIN>1&&!st)sg<-sg*sqrt(pmax(1-p1^2,1e-12)/pmax(1-pb^2,1e-12))   # length-S factor recycles over rows (draws)
+  list(eta=eta,sigma=sg,nu=if(m$family=="student")g("nu") else rep(Inf,S),phi=p1,stat=st,V=V,grp=ci,Z=matrix(nd$a10,ncol=1))
 }
 # Simulated new profiles for the casts in nd (sorted by cast and depth, nd$pos = row in cast):
 # for draw s, nrep replicates per cast; returns an (nrow(nd) x nrep) matrix of y.
 sim_profiles<-function(p,s,nd,nrep) {
   n<-nrow(nd);ci<-as.integer(factor(nd$cast_g));C<-max(ci);cg<-p$grp[match(seq_len(C),ci)]
+  if(isTRUE(p$stat)) {   # stationary AR(1): standardised residuals z with corr phi^gap between neighbouring rows, e = sigma x z
+    z<-matrix(rnorm(n*nrep),n)
+    if(p$phi[s]!=0)for(k in 2:max(nd$pos)){i<-which(nd$pos==k);r<-p$phi[s]^(nd$depth[i]-nd$depth[i-1]);z[i,]<-r*z[i-1,,drop=FALSE]+sqrt(1-r^2)*z[i,,drop=FALSE]}
+    e<-z*p$sigma[s,]
+  } else {
   eps<-matrix(if(is.finite(p$nu[s]))rt(n*nrep,p$nu[s]) else rnorm(n*nrep),n)*p$sigma[s,]
   e<-eps
   if(p$phi[s]!=0)for(k in 2:max(nd$pos)){i<-which(nd$pos==k);e[i,]<-p$phi[s]*e[i-1,,drop=FALSE]+eps[i,,drop=FALSE]}
+  }
   y<-p$eta[s,]+e
   for(k in seq_len(ncol(p$Z))){B<-matrix(rnorm(C*nrep),C)*sqrt(p$V[s,cg,k]);y<-y+B[ci,,drop=FALSE]*p$Z[,k]}
   y

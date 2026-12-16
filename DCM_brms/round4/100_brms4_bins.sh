@@ -57,6 +57,8 @@ cat > "$run/brms4.R" <<'EOF_R'
 # mean ratio, other columns averaged, depth = mean depth; mid = the single 1 m row at the bin centre). Only the training
 # rows are binned: every score and curve is still computed for every 1 m row, with the AR(1) coefficient converted to
 # one metre (phi_1m = phi_bin^(1 / BIN)). COMPARE_DIRS (collate): results folders of other runs to compare with.
+# AR_FORM (16 Dec): brms (default, brms's ar(): sigma = innovation SD) or stat (mgcv's stationary AR(1): sigma = SD of each
+# row, correlation ar^|depth gap| with ar per metre; speed test 105_brms4_arstat.sh after the binned fits hit max tree depth).
 options(warn=1,width=220)
 env<-function(n,d)Sys.getenv(n,d)
 DATA_DIR<-env("DATA_DIR","data");OUT_DIR<-env("OUT_DIR","brms4_results");CTD_INPUT<-env("CTD_INPUT","data/raw/CTD_NOAA_WHOI_KAUST.csv")
@@ -71,6 +73,8 @@ K6<-match(c(1.5,2,3,4,5,6),KGRID)
 QP<-c(0.05,0.25,0.5,0.75,0.95)
 THIN<-1L
 BIN<-as.integer(env("BIN","1"));BIN_HOW<-env("BIN_HOW","gmean")
+AR_FORM<-env("AR_FORM","brms")   # brms = brms's ar() (sigma = innovation SD); stat = stationary AR(1) as mgcv (105_brms4_arstat.sh)
+if(!AR_FORM%in%c("brms","stat"))stop("AR_FORM must be brms or stat")
 lse<-function(x){m<-max(x);if(!is.finite(m))return(m);m+log(sum(exp(x-m)))}
 # ---------------------------------------------------------------- data
 read_set<-function(name){p<-file.path(DATA_DIR,paste0(name,".rds"));if(!file.exists(p))stop("Missing data file: ",p)
@@ -260,17 +264,24 @@ draw_parts<-function(fit,m,nd,ids,yr="known") {
   # step; simulating per metre with phi_1m needs sigma_1m = sigma_bin x sqrt((1 - phi_1m^2) / (1 - phi_bin^2)) so the
   # residual variance matches the fitted bin-level process (fixed 16 Dec; before, binned fits simulated ~sqrt(BIN) x too wide).
   sg<-brms::posterior_linpred(f0,newdata=nx,re_formula=NA,dpar="sigma",transform=TRUE,draw_ids=ids)
-  pb<-if(m$ar)g("ar[1]") else rep(0,S);p1<-phi_1m(pb)
-  if(m$ar&&BIN>1)sg<-sg*sqrt(pmax(1-p1^2,1e-12)/pmax(1-pb^2,1e-12))   # length-S factor recycles over rows (draws)
-  list(eta=eta,sigma=sg,nu=if(m$family=="student")g("nu") else rep(Inf,S),phi=p1,V=V,grp=ci,Z=matrix(nd$a10,ncol=1))
+  # AR_FORM=stat: ar is already the correlation per metre and sigma the SD of each row (no conversion).
+  pb<-if(m$ar)g("ar[1]") else rep(0,S);st<-AR_FORM=="stat";p1<-if(st)pb else phi_1m(pb)
+  if(m$ar&&BIN>1&&!st)sg<-sg*sqrt(pmax(1-p1^2,1e-12)/pmax(1-pb^2,1e-12))   # length-S factor recycles over rows (draws)
+  list(eta=eta,sigma=sg,nu=if(m$family=="student")g("nu") else rep(Inf,S),phi=p1,stat=st,V=V,grp=ci,Z=matrix(nd$a10,ncol=1))
 }
 # Simulated new profiles for the casts in nd (sorted by cast and depth, nd$pos = row in cast):
 # for draw s, nrep replicates per cast; returns an (nrow(nd) x nrep) matrix of y.
 sim_profiles<-function(p,s,nd,nrep) {
   n<-nrow(nd);ci<-as.integer(factor(nd$cast_g));C<-max(ci);cg<-p$grp[match(seq_len(C),ci)]
+  if(isTRUE(p$stat)) {   # stationary AR(1): standardised residuals z with corr phi^gap between neighbouring rows, e = sigma x z
+    z<-matrix(rnorm(n*nrep),n)
+    if(p$phi[s]!=0)for(k in 2:max(nd$pos)){i<-which(nd$pos==k);r<-p$phi[s]^(nd$depth[i]-nd$depth[i-1]);z[i,]<-r*z[i-1,,drop=FALSE]+sqrt(1-r^2)*z[i,,drop=FALSE]}
+    e<-z*p$sigma[s,]
+  } else {
   eps<-matrix(if(is.finite(p$nu[s]))rt(n*nrep,p$nu[s]) else rnorm(n*nrep),n)*p$sigma[s,]
   e<-eps
   if(p$phi[s]!=0)for(k in 2:max(nd$pos)){i<-which(nd$pos==k);e[i,]<-p$phi[s]*e[i-1,,drop=FALSE]+eps[i,,drop=FALSE]}
+  }
   y<-p$eta[s,]+e
   for(k in seq_len(ncol(p$Z))){B<-matrix(rnorm(C*nrep),C)*sqrt(p$V[s,cg,k]);y<-y+B[ci,,drop=FALSE]*p$Z[,k]}
   y
@@ -318,6 +329,10 @@ peak_tab<-function(cd,label) {
   do.call(rbind,out)
 }
 # ---------------------------------------------------------------- threaded AR(1)
+# AR_FORM=stat (16 Dec, after the first binned fits ran at max tree depth with ar ~ 1 between 5 m bins): mgcv's stationary
+# AR(1) instead of brms's form. sigma is then the SD of each row (not the innovation SD), and the residual of a row given the
+# row above (gap g m) is normal with mean sigma_n * r * z_(n-1) and SD sigma_n * sqrt(1 - r^2), r = ar^g, z = residual / sigma:
+# the exact likelihood of Cov(e_i, e_j) = sigma_i sigma_j ar^|depth_i - depth_j| within a cast. ar lies in (0, 1) per metre.
 # brms will not split a chain across threads (reduce_sum) for a model with ar() on a Gaussian or
 # Student-t family ("Threading is not supported for this ARMA model", brms 2.23). The AR(1) here is
 # brms's default form (cov = FALSE): each row's mean gets ar[1] x the residual of the metre above in the
@@ -341,19 +356,24 @@ thread_ar_code<-function(code,code_ar) {
   sub1<-function(pat,rep,x){if(!grepl(pat,x,fixed=TRUE)){l<-strsplit(x,"\n")[[1]];cat("Stan code block lines:\n",paste(grep("\\{$|lprior|target \\+=",l,value=TRUE)[1:60],collapse="\n"),"\n")
     stop("threaded AR: pattern not found: ",pat)};sub(pat,rep,x,fixed=TRUE)}
   la<-strsplit(code_ar,"\n")[[1]];decl<-grep("\\[Kar\\] ar;",la,value=TRUE);if(length(decl)!=1)stop("threaded AR: ar declaration not found")
-  decl<-sub("[Kar]","[1]",decl,fixed=TRUE);arpr<-grep("lprior \\+= .*\\(ar \\|",la,value=TRUE)
+  decl<-sub("[Kar]","[1]",decl,fixed=TRUE);if(AR_FORM=="stat")decl<-"  vector<lower=0, upper=1>[1] ar;  // AR(1) correlation between rows 1 m apart (stationary form)";arpr<-grep("lprior \\+= .*\\(ar \\|",la,value=TRUE)
   # Stan's old "int[] x" argument syntax (brms < 2.21) is rejected by CmdStan >= 2.33; write the new
   # "array[] int x" form throughout so the code compiles with either brms version.
   code<-gsub("(^|[(, ])int\\[\\] ","\\1array[] int ",code)
   code<-gsub("\n(\\s+)int ([A-Za-z_][A-Za-z0-9_]*)\\[([^]]+)\\]( =|;)","\n\\1array[\\3] int \\2\\4",code)
   DA<-if(DATE_AR)"matrix Dar, data array[] int didx_a, data matrix Eb_a, " else ""
   code<-sub1("real partial_log_lik_lpmf(array[] int seq, int start, int end, data vector Y,",
-    paste0("real partial_log_lik_lpmf(array[] int seq, int cstart, int cend, vector ar, ",DA,"data array[] int cast_start, data array[] int cast_end, data array[] int cast_first, data vector Y,"),code)
+    paste0("real partial_log_lik_lpmf(array[] int seq, int cstart, int cend, vector ar, ",DA,if(AR_FORM=="stat")"data vector dgap, " else "","data array[] int cast_start, data array[] int cast_end, data array[] int cast_first, data vector Y,"),code)
   code<-sub1("    real ptarget = 0;\n    int N = end - start + 1;","    real ptarget = 0;\n    int start = cast_start[cstart];\n    int end = cast_end[cend];\n    int N = end - start + 1;",code)
   m<-regexpr("\n    ptarget \\+= [a-z_]+_lpdf\\(Y\\[start:end\\]",code);if(m<0)stop("threaded AR: likelihood line not found")
   dat<-if(DATE_AR)"\n    for (n in 1:N) {\n      int nn = n + start - 1;\n      if (didx_a[nn] > 0) mu[n] += Eb_a[nn] * Dar[didx_a[nn]]';\n    }" else ""
-  code<-paste0(substr(code,1,m-1),dat,"\n    {\n      vector[N] err = Y[start:end] - mu;\n      for (n in 2:N) {\n        if (cast_first[n + start - 1] == 0) mu[n] += ar[1] * err[n - 1];\n      }\n    }",substring(code,m))
+  arb<-if(AR_FORM=="stat")paste0("\n    {\n      // stationary AR(1) (AR_FORM=stat, as mgcv): sigma = SD of each row, corr(row, row above) = ar^(depth gap in m)",
+      "\n      vector[N] zr = (Y[start:end] - mu) ./ sigma;\n      for (n in 2:N) {\n        int nn = n + start - 1;\n        if (cast_first[nn] == 0) {",
+      "\n          real r = pow(ar[1], dgap[nn]);\n          mu[n] += sigma[n] * r * zr[n - 1];\n          sigma[n] *= sqrt(1 - square(r));\n        }\n      }\n    }") else
+    "\n    {\n      vector[N] err = Y[start:end] - mu;\n      for (n in 2:N) {\n        if (cast_first[n + start - 1] == 0) mu[n] += ar[1] * err[n - 1];\n      }\n    }"
+  code<-paste0(substr(code,1,m-1),dat,arb,substring(code,m))
   code<-sub1("  int<lower=1> N;  // total number of observations\n","  int<lower=1> N;  // total number of observations\n  int<lower=1> Ncast;  // casts (rows sorted by cast, then depth)\n  array[Ncast] int cast_start;\n  array[Ncast] int cast_end;\n  array[N] int cast_first;  // 1 on the first row of each cast\n",code)
+  if(AR_FORM=="stat")code<-sub1("  array[N] int cast_first;  // 1 on the first row of each cast\n","  array[N] int cast_first;  // 1 on the first row of each cast\n  vector<lower=0>[N] dgap;  // depth step (m) to the row above in the cast (1 on first rows, unused)\n",code)
   if(DATE_AR) {
     code<-sub1("  array[N] int cast_first;  // 1 on the first row of each cast\n",paste0("  array[N] int cast_first;  // 1 on the first row of each cast\n",
       "  int<lower=1> Nda;  // Pacific dates (AR(1) date profiles)\n  int<lower=1> Npa;  // Pacific Regions\n  int<lower=1> NBa;  // bumps\n",
@@ -370,10 +390,13 @@ thread_ar_code<-function(code,code_ar) {
   code<-sub1("\nparameters {\n",paste0("\nparameters {\n",decl,"\n"),code)
   lp<-"  real lprior = 0;  // prior contributions to the log posterior\n"
   if(length(arpr))code<-sub1(lp,paste0(lp,paste(arpr,collapse="\n"),"\n"),code)
-  sub1("target += reduce_sum(partial_log_lik_lpmf, seq, grainsize, Y,",paste0("target += reduce_sum(partial_log_lik_lpmf, seq_cast, grainsize, ar, ",if(DATE_AR)"Dar, didx_a, Eb_a, " else "","cast_start, cast_end, cast_first, Y,"),code)
+  sub1("target += reduce_sum(partial_log_lik_lpmf, seq, grainsize, Y,",paste0("target += reduce_sum(partial_log_lik_lpmf, seq_cast, grainsize, ar, ",if(DATE_AR)"Dar, didx_a, Eb_a, " else "",if(AR_FORM=="stat")"dgap, " else "","cast_start, cast_end, cast_first, Y,"),code)
 }
 cast_data<-function(g){g<-as.character(g);n<-length(g);first<-c(TRUE,g[-1]!=g[-n]);if(any(duplicated(g[first])))stop("threaded AR: rows must be sorted by cast")
   s<-which(first);list(Ncast=length(s),cast_start=s,cast_end=c(s[-1]-1L,n),cast_first=as.integer(first))}
+# depth step to the row above in the same cast (AR_FORM=stat), 1 on first rows (not used there)
+gap_data<-function(g,depth){first<-cast_data(g)$cast_first==1;dg<-c(1,diff(depth));dg[first]<-1
+  if(any(dg<=0))stop("stationary AR: depth must increase within each cast");list(dgap=as.numeric(dg))}
 # Read CmdStan CSV files into a brmsfit of form (with ar()), keeping the same Stan variables brms keeps
 # (brms:::exclude_pars drops the z_ helpers, centred intercepts, etc.). brms's reader is the one brms uses after
 # every cmdstanr fit. Fallback: rstan's reader, on copies whose true/false header values are rewritten as 1/0
@@ -394,6 +417,7 @@ fit_threaded_ar<-function(form,form_no,data,family,prior,threads,chains,iter,war
   code<-thread_ar_code(brms::make_stancode(form_no,data=data,family=family,prior=prior,threads=thr),brms::make_stancode(form,data=data,family=family,prior=prior))
   writeLines(code,file.path(out_dir,"threaded_ar.stan"))
   sd<-c(unclass(brms::make_standata(form_no,data=data,family=family,prior=prior,threads=thr)),cast_data(data$cast_f))
+  if(AR_FORM=="stat"){sd<-c(sd,gap_data(data$cast_f,data$depth));say(sprintf("stationary AR(1): depth steps inside casts median %g m, range %g-%g m",median(sd$dgap[sd$cast_first==0]),min(sd$dgap[sd$cast_first==0]),max(sd$dgap[sd$cast_first==0])))}
   tab<-NULL;if(DATE_AR){tab<-date_ar_table(data);sd<-c(sd,date_ar_data(data,tab));say(sprintf("AR(1) date profiles: %d Pacific dates in %d Regions, range %g days",nrow(tab),max(tab$reg),DATE_R))}
   # brms sets grainsize in rows (N / (2 x threads)); here reduce_sum slices casts, so count casts instead
   sd$grainsize<-max(1L,as.integer(ceiling(sd$Ncast/(2*threads))))
@@ -458,6 +482,7 @@ if(MODE=="collate") {
   if(is.null(dg$bin))dg$bin<-NA;if(is.null(dg$bin_how))dg$bin_how<-NA
   dg$bin[is.na(dg$bin)]<-1;dg$bin_how[is.na(dg$bin_how)|dg$bin<=1]<-"none"
   dg$setting<-ifelse(dg$bin<=1,"1 m",paste0(dg$bin," m ",ifelse(dg$bin_how=="gmean","mean","mid")))
+  if(is.null(dg$ar_form))dg$ar_form<-NA;dg$ar_form[is.na(dg$ar_form)]<-"brms";dg$setting<-paste0(dg$setting,ifelse(dg$ar_form=="stat",", stationary AR",""))
   SET<-c("1 m",sort(setdiff(unique(dg$setting),"1 m")));dg$setting<-factor(dg$setting,levels=SET);multi<-length(SET)>1
   dg$cpu_hours<-round(dg$hours*dg$chains*dg$threads,1)
   FDIR<-setNames(dg$dir,dg$fit)
@@ -470,7 +495,7 @@ if(MODE=="collate") {
   gp<-rd("_gap\\.csv$");pk<-rd("_peaks\\.csv$");pr<-rd("_params\\.csv$")
   for(D in DIRS){fails<-list.files(file.path(D,"diag"),pattern="_FAILED\\.txt$");if(length(fails)){cat("\n== FAILED post steps in",D,":\n");for(f in fails)cat(f,":",readLines(file.path(D,"diag",f)),"\n")}}
   # reference fit of a model: 1 m, all casts, longest run (else the longest all-cast fit in any setting)
-  ref_of<-function(mo){d<-dg[dg$model==mo&dg$frac>=100,];if(!nrow(d))return(NA);d1<-d[d$setting=="1 m",];if(nrow(d1))d<-d1;d$fit[which.max(d$iter)]}
+  ref_of<-function(mo){d<-dg[dg$model==mo&dg$frac>=100,];if(!nrow(d))return(NA_character_);d1<-d[d$setting=="1 m",];if(nrow(d1))d<-d1;d$fit[which.max(d$iter)]}   # brms-form AR only ("1 m")
   REF<-vapply(unique(dg$model),ref_of,"")
   out<-list();fm<-function(x)sprintf("%.4f [%.4f, %.4f]",x[,1],x[,2],x[,3]);f3<-function(v)c(mean=mean(v),min=min(v),max=max(v))
   if(!is.null(gp)) {
@@ -518,7 +543,7 @@ if(MODE=="collate") {
     k<-pr[grepl("^(sd_(date|ry)_f__|ar\\[1\\]|nu$)",pr$variable),];k$v<-sub("^sd_date_f__a10:","date SD ",sub("^sd_ry_f__a10$","Region x year SD",k$variable))
     w<-reshape(k[,c("fit","model","setting","label","seed","v","mean")],idvar=c("fit","model","setting","label","seed"),timevar="v",direction="wide");names(w)<-sub("^mean\\.","",names(w))
     w<-w[order(w$model,w$setting,w$label,w$seed),];num<-sapply(w,is.numeric);w[num]<-lapply(w[num],function(v)round(v,3))
-    cat("\n== random-effect SDs and AR(1) coefficient (posterior means; for binned fits ar[1] is between neighbouring bins, per metre = ar^(1/bin width))\n");print(w[,setdiff(names(w),"fit")],row.names=FALSE);write.csv(pr,file.path(OUT_DIR,"params_all_fits.csv"),row.names=FALSE)}
+    cat("\n== random-effect SDs and AR(1) coefficient (posterior means; brms-form binned fits: ar[1] is between neighbouring bins, per metre = ar^(1/bin width); stationary-AR fits: ar[1] is per metre)\n");print(w[,setdiff(names(w),"fit")],row.names=FALSE);write.csv(pr,file.path(OUT_DIR,"params_all_fits.csv"),row.names=FALSE)}
   if(have_gg&&!is.null(out$yard)) {
     library(ggplot2);w<-out$yard;fg<-if(multi)facet_grid(setting~model) else facet_wrap(~model,nrow=1);hh<-if(multi)3.2*length(SET)+1 else 5
     gc_<-grep("^gap_(train|held|all)$",names(w),value=TRUE)
@@ -613,7 +638,7 @@ if(env("DRY","0")=="1") {
   if(requireNamespace("cmdstanr",quietly=TRUE)){if(nzchar(env("CMDSTAN","")))cmdstanr::set_cmdstan_path(env("CMDSTAN",""));say("CmdStan",as.character(cmdstanr::cmdstan_version()))}
   say("brms",as.character(utils::packageVersion("brms")));say("DRY run OK");quit(save="no")
 }
-meta<-data.frame(fit=FIT_ID,model=MODEL,frac=FRAC,seed=SEED,iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),bin=BIN,bin_how=if(BIN>1)BIN_HOW else "none",stringsAsFactors=FALSE)
+meta<-data.frame(fit=FIT_ID,model=MODEL,frac=FRAC,seed=SEED,iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),bin=BIN,bin_how=if(BIN>1)BIN_HOW else "none",ar_form=AR_FORM,stringsAsFactors=FALSE)
 
 # ---------------------------------------------------------------- fit
 fit_file<-file.path(OUT_DIR,"fits",paste0(FIT_ID,".rds"))
@@ -624,7 +649,7 @@ if(MODE=="fit") {
   capture.output(print(form),pri,file=file.path(OUT_DIR,"diag",paste0(FIT_ID,"_model.txt")))
   csvdir<-file.path(OUT_DIR,"fits",paste0(FIT_ID,"_csv"));dir.create(csvdir,showWarnings=FALSE)
   ctrl<-list(adapt_delta=as.numeric(env("ADAPT_DELTA","0.95")),max_treedepth=as.integer(env("TREEDEPTH","12")))
-  say(sprintf("fit %s: %d chains x %d threads (threaded AR(1) code), %d warm-up + %d sampling iterations per chain",FIT_ID,chains,threads,meta$warmup,meta$iter-meta$warmup))
+  say(sprintf("fit %s: %d chains x %d threads (threaded AR(1) code, %s form), %d warm-up + %d sampling iterations per chain",FIT_ID,chains,threads,if(AR_FORM=="stat")"stationary" else "brms",meta$warmup,meta$iter-meta$warmup))
   t0<-proc.time()[["elapsed"]]
   fit<-fit_threaded_ar(form,make_formula(m,ar=FALSE),train,family_of(m),pri,threads,chains,meta$iter,meta$warmup,ctrl,csvdir,backend=backend,seed=1234+SEED)
   secs<-proc.time()[["elapsed"]]-t0
@@ -689,7 +714,7 @@ if(isTRUE(r)){ff<-file.path(OUT_DIR,"diag",paste0(FIT_ID,"_FAILED.txt"));if(file
 say(if(isTRUE(r))"done" else "fit saved but the post step failed: fix the script and rerun with MODE=post")
 EOF_R
 (cd "$run" && md5sum -c --quiet) <<SUMS || { echo "embedded brms4.R corrupted (bad download/upload?); nothing submitted"; exit 1; }
-bc58e3251463606f1718318d4f9b358d  brms4.R
+92c36ea175d9841c8f905893cea5a3c3  brms4.R
 SUMS
 # task table: group, fit id, model, % of casts, subset seed, total iterations per chain, warm-up, bin width, bin method
 : > "$run/tasks.tsv"

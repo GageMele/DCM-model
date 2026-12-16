@@ -48,6 +48,7 @@ if(MODE=="collate") {
   if(is.null(dg$bin))dg$bin<-NA;if(is.null(dg$bin_how))dg$bin_how<-NA
   dg$bin[is.na(dg$bin)]<-1;dg$bin_how[is.na(dg$bin_how)|dg$bin<=1]<-"none"
   dg$setting<-ifelse(dg$bin<=1,"1 m",paste0(dg$bin," m ",ifelse(dg$bin_how=="gmean","mean","mid")))
+  if(is.null(dg$ar_form))dg$ar_form<-NA;dg$ar_form[is.na(dg$ar_form)]<-"brms";dg$setting<-paste0(dg$setting,ifelse(dg$ar_form=="stat",", stationary AR",""))
   SET<-c("1 m",sort(setdiff(unique(dg$setting),"1 m")));dg$setting<-factor(dg$setting,levels=SET);multi<-length(SET)>1
   dg$cpu_hours<-round(dg$hours*dg$chains*dg$threads,1)
   FDIR<-setNames(dg$dir,dg$fit)
@@ -60,7 +61,7 @@ if(MODE=="collate") {
   gp<-rd("_gap\\.csv$");pk<-rd("_peaks\\.csv$");pr<-rd("_params\\.csv$")
   for(D in DIRS){fails<-list.files(file.path(D,"diag"),pattern="_FAILED\\.txt$");if(length(fails)){cat("\n== FAILED post steps in",D,":\n");for(f in fails)cat(f,":",readLines(file.path(D,"diag",f)),"\n")}}
   # reference fit of a model: 1 m, all casts, longest run (else the longest all-cast fit in any setting)
-  ref_of<-function(mo){d<-dg[dg$model==mo&dg$frac>=100,];if(!nrow(d))return(NA);d1<-d[d$setting=="1 m",];if(nrow(d1))d<-d1;d$fit[which.max(d$iter)]}
+  ref_of<-function(mo){d<-dg[dg$model==mo&dg$frac>=100,];if(!nrow(d))return(NA_character_);d1<-d[d$setting=="1 m",];if(nrow(d1))d<-d1;d$fit[which.max(d$iter)]}   # brms-form AR only ("1 m")
   REF<-vapply(unique(dg$model),ref_of,"")
   out<-list();fm<-function(x)sprintf("%.4f [%.4f, %.4f]",x[,1],x[,2],x[,3]);f3<-function(v)c(mean=mean(v),min=min(v),max=max(v))
   if(!is.null(gp)) {
@@ -108,7 +109,7 @@ if(MODE=="collate") {
     k<-pr[grepl("^(sd_(date|ry)_f__|ar\\[1\\]|nu$)",pr$variable),];k$v<-sub("^sd_date_f__a10:","date SD ",sub("^sd_ry_f__a10$","Region x year SD",k$variable))
     w<-reshape(k[,c("fit","model","setting","label","seed","v","mean")],idvar=c("fit","model","setting","label","seed"),timevar="v",direction="wide");names(w)<-sub("^mean\\.","",names(w))
     w<-w[order(w$model,w$setting,w$label,w$seed),];num<-sapply(w,is.numeric);w[num]<-lapply(w[num],function(v)round(v,3))
-    cat("\n== random-effect SDs and AR(1) coefficient (posterior means; for binned fits ar[1] is between neighbouring bins, per metre = ar^(1/bin width))\n");print(w[,setdiff(names(w),"fit")],row.names=FALSE);write.csv(pr,file.path(OUT_DIR,"params_all_fits.csv"),row.names=FALSE)}
+    cat("\n== random-effect SDs and AR(1) coefficient (posterior means; brms-form binned fits: ar[1] is between neighbouring bins, per metre = ar^(1/bin width); stationary-AR fits: ar[1] is per metre)\n");print(w[,setdiff(names(w),"fit")],row.names=FALSE);write.csv(pr,file.path(OUT_DIR,"params_all_fits.csv"),row.names=FALSE)}
   if(have_gg&&!is.null(out$yard)) {
     library(ggplot2);w<-out$yard;fg<-if(multi)facet_grid(setting~model) else facet_wrap(~model,nrow=1);hh<-if(multi)3.2*length(SET)+1 else 5
     gc_<-grep("^gap_(train|held|all)$",names(w),value=TRUE)
@@ -203,7 +204,7 @@ if(env("DRY","0")=="1") {
   if(requireNamespace("cmdstanr",quietly=TRUE)){if(nzchar(env("CMDSTAN","")))cmdstanr::set_cmdstan_path(env("CMDSTAN",""));say("CmdStan",as.character(cmdstanr::cmdstan_version()))}
   say("brms",as.character(utils::packageVersion("brms")));say("DRY run OK");quit(save="no")
 }
-meta<-data.frame(fit=FIT_ID,model=MODEL,frac=FRAC,seed=SEED,iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),bin=BIN,bin_how=if(BIN>1)BIN_HOW else "none",stringsAsFactors=FALSE)
+meta<-data.frame(fit=FIT_ID,model=MODEL,frac=FRAC,seed=SEED,iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),bin=BIN,bin_how=if(BIN>1)BIN_HOW else "none",ar_form=AR_FORM,stringsAsFactors=FALSE)
 
 # ---------------------------------------------------------------- fit
 fit_file<-file.path(OUT_DIR,"fits",paste0(FIT_ID,".rds"))
@@ -214,7 +215,7 @@ if(MODE=="fit") {
   capture.output(print(form),pri,file=file.path(OUT_DIR,"diag",paste0(FIT_ID,"_model.txt")))
   csvdir<-file.path(OUT_DIR,"fits",paste0(FIT_ID,"_csv"));dir.create(csvdir,showWarnings=FALSE)
   ctrl<-list(adapt_delta=as.numeric(env("ADAPT_DELTA","0.95")),max_treedepth=as.integer(env("TREEDEPTH","12")))
-  say(sprintf("fit %s: %d chains x %d threads (threaded AR(1) code), %d warm-up + %d sampling iterations per chain",FIT_ID,chains,threads,meta$warmup,meta$iter-meta$warmup))
+  say(sprintf("fit %s: %d chains x %d threads (threaded AR(1) code, %s form), %d warm-up + %d sampling iterations per chain",FIT_ID,chains,threads,if(AR_FORM=="stat")"stationary" else "brms",meta$warmup,meta$iter-meta$warmup))
   t0<-proc.time()[["elapsed"]]
   fit<-fit_threaded_ar(form,make_formula(m,ar=FALSE),train,family_of(m),pri,threads,chains,meta$iter,meta$warmup,ctrl,csvdir,backend=backend,seed=1234+SEED)
   secs<-proc.time()[["elapsed"]]-t0

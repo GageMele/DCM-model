@@ -31,6 +31,8 @@
 # mean ratio, other columns averaged, depth = mean depth; mid = the single 1 m row at the bin centre). Only the training
 # rows are binned: every score and curve is still computed for every 1 m row, with the AR(1) coefficient converted to
 # one metre (phi_1m = phi_bin^(1 / BIN)). COMPARE_DIRS (collate): results folders of other runs to compare with.
+# AR_FORM (16 Dec): brms (default, brms's ar(): sigma = innovation SD) or stat (mgcv's stationary AR(1): sigma = SD of each
+# row, correlation ar^|depth gap| with ar per metre; speed test 105_brms4_arstat.sh after the binned fits hit max tree depth).
 options(warn=1,width=220)
 env<-function(n,d)Sys.getenv(n,d)
 DATA_DIR<-env("DATA_DIR","data");OUT_DIR<-env("OUT_DIR","brms4_results");CTD_INPUT<-env("CTD_INPUT","data/raw/CTD_NOAA_WHOI_KAUST.csv")
@@ -45,4 +47,6 @@ K6<-match(c(1.5,2,3,4,5,6),KGRID)
 QP<-c(0.05,0.25,0.5,0.75,0.95)
 THIN<-1L
 BIN<-as.integer(env("BIN","1"));BIN_HOW<-env("BIN_HOW","gmean")
+AR_FORM<-env("AR_FORM","brms")   # brms = brms's ar() (sigma = innovation SD); stat = stationary AR(1) as mgcv (105_brms4_arstat.sh)
+if(!AR_FORM%in%c("brms","stat"))stop("AR_FORM must be brms or stat")
 lse<-function(x){m<-max(x);if(!is.finite(m))return(m);m+log(sum(exp(x-m)))}
