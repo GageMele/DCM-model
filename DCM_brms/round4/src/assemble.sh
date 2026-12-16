@@ -7,4 +7,5 @@ m=$(md5sum brms4.R | cut -d' ' -f1)
 { cat p4b_install_head.sh brms4.R p4b_install_tail.sh; } | sed "s/__MD5__/$m/" > ../100_brms4_bins.sh
 sed -e 's#logs/latest_brms4_run.txt#logs/latest_brms4_bins_run.txt#g' -e 's#brms round 4 progress#brms round 4 binned-copy progress#' -e 's#no brms4 run found#no binned brms4 run found#' \
   -e 's#dcm-b4|#dcm-b4b|#;s#"JOBID|dcm-b4"#"JOBID|dcm-b4b"#' -e 's#(no brms4 jobs#(no binned brms4 jobs#' ../99_brms4_status.sh > ../101_brms4_bins_status.sh
+{ cat p4fix_head.sh brms4.R p4fix_tail.sh; } | sed "s/__MD5__/$m/g" > ../104_brms4_postfix.sh
 echo "brms4.R md5 $m"

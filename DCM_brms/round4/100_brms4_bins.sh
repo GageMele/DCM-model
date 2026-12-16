@@ -256,8 +256,13 @@ draw_parts<-function(fit,m,nd,ids,yr="known") {
       known<-as.logical(tapply(k,ci,all))}
     vy<-g("sd_ry_f__a10")^2;for(c in which(!known))V[,c,1]<-V[,c,1]+vy
   }
-  list(eta=eta,sigma=brms::posterior_linpred(f0,newdata=nx,re_formula=NA,dpar="sigma",transform=TRUE,draw_ids=ids),
-    nu=if(m$family=="student")g("nu") else rep(Inf,S),phi=if(m$ar)phi_1m(g("ar[1]")) else rep(0,S),V=V,grp=ci,Z=matrix(nd$a10,ncol=1))
+  # brms's AR(1) (cov = FALSE): sigma is the innovation SD between neighbouring training rows. For bins, sigma is per bin
+  # step; simulating per metre with phi_1m needs sigma_1m = sigma_bin x sqrt((1 - phi_1m^2) / (1 - phi_bin^2)) so the
+  # residual variance matches the fitted bin-level process (fixed 16 Dec; before, binned fits simulated ~sqrt(BIN) x too wide).
+  sg<-brms::posterior_linpred(f0,newdata=nx,re_formula=NA,dpar="sigma",transform=TRUE,draw_ids=ids)
+  pb<-if(m$ar)g("ar[1]") else rep(0,S);p1<-phi_1m(pb)
+  if(m$ar&&BIN>1)sg<-sg*sqrt(pmax(1-p1^2,1e-12)/pmax(1-pb^2,1e-12))   # length-S factor recycles over rows (draws)
+  list(eta=eta,sigma=sg,nu=if(m$family=="student")g("nu") else rep(Inf,S),phi=p1,V=V,grp=ci,Z=matrix(nd$a10,ncol=1))
 }
 # Simulated new profiles for the casts in nd (sorted by cast and depth, nd$pos = row in cast):
 # for draw s, nrep replicates per cast; returns an (nrow(nd) x nrep) matrix of y.
@@ -684,7 +689,7 @@ if(isTRUE(r)){ff<-file.path(OUT_DIR,"diag",paste0(FIT_ID,"_FAILED.txt"));if(file
 say(if(isTRUE(r))"done" else "fit saved but the post step failed: fix the script and rerun with MODE=post")
 EOF_R
 (cd "$run" && md5sum -c --quiet) <<SUMS || { echo "embedded brms4.R corrupted (bad download/upload?); nothing submitted"; exit 1; }
-debfecde1a6ddc76bb4b8ebf4adf2a31  brms4.R
+bc58e3251463606f1718318d4f9b358d  brms4.R
 SUMS
 # task table: group, fit id, model, % of casts, subset seed, total iterations per chain, warm-up, bin width, bin method
 : > "$run/tasks.tsv"

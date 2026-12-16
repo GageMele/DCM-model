@@ -1,0 +1,17 @@
+#!/bin/bash
+# 104_brms4_postfix.sh (16 Dec 2026): fixes the binned brms fits' simulated profiles and reruns their post step.
+# Bug: for 5 m / 10 m bins, brms's AR(1) sigma is the innovation SD per bin step, but the post step simulated
+# per metre with that same sigma (only the AR coefficient was converted), so simulated casts were ~sqrt(bin width)
+# too wide and the in-sample yardstick was far too high. Fix: sigma_1m = sigma_bin x sqrt((1 - phi_1m^2) / (1 - phi_bin^2)).
+# Typical curves (peak ratio, depth, FWHM) were not affected. 1 m fits are not affected (factor 1).
+# What this does (login node: file copies and sbatch only; the post steps run on compute nodes):
+#  1. installs the fixed brms4.R in the binned run folder (atomic rename: running fits keep reading the old copy);
+#     fits that start from now on use the fixed script; the old copy is kept as brms4_v1.R
+#  2. submits MODE=post (2 CPUs, 64 GB, 4 h) for every binned fit that has finished fitting
+#     (rerun it later for fits that finish with the old script: bash 104_brms4_postfix.sh again; it skips nothing
+#      harmful, a rerun of post just overwrites that fit's yardstick and curve files)
+set -e
+root=/ibex/user/meleg/DCM_MODEL; cd "$root"
+run=$(cat logs/latest_brms4_bins_run.txt) || { echo "no binned brms4 run recorded"; exit 1; }
+echo "binned run: $run"
+cat > "$run/brms4.R.new" <<'EOF_R'
