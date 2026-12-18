@@ -23,4 +23,4 @@ while IFS=$'\t' read -r grp fit model frac seed iter warmup; do
 done < "$run/tasks.tsv"
 if [ "${COLLATE:-0}" = 1 ]; then echo; echo "=== submitting collate now"; sbatch "$run/collate.slurm"; fi
 if [ -f "$res/collate_summary.txt" ]; then echo; echo "=== collate summary ($(date -u -r "$res/collate_summary.txt" +%Y-%m-%dT%H:%MZ))"; cat "$res/collate_summary.txt"
-  echo; echo "zip: $res/brms4_summary.zip   (copy: scp <user>@ilogin.ibex.kaust.edu.sa:$res/brms4_summary.zip .)"; fi
+  echo; echo "zip: $res/brms4_summary.zip   (copy: scp meleg@ilogin.ibex.kaust.edu.sa:$res/brms4_summary.zip .)"; fi
