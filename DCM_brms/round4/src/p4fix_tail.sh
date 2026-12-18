@@ -10,7 +10,9 @@ else rm -f "$run/brms4.R.new"; echo "fixed brms4.R already installed"; fi
 # current when its fit job, or a later post rerun that finished ("post done"), started after that time.
 fixt=$(stat -c %Y "$run/brms4_v1.R" 2>/dev/null || date +%s)
 echo "fix installed: $(date -u -d @$fixt '+%Y-%m-%d %H:%M UTC')"
-started_after() { local t; t=$(head -1 "$1" 2>/dev/null); t=$(date -d "$t" +%s 2>/dev/null) || return 1; [ "$t" -ge "$fixt" ]; }
+# job start = the first "date -u" line of its log (module messages from ibex_environment.sh can come before it)
+started_after() { local t; t=$(grep -m1 -E '^[A-Z][a-z]{2} [A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}' "$1" 2>/dev/null); [ -n "$t" ] || return 1
+  t=$(date -d "$t" +%s 2>/dev/null) || return 1; [ "$t" -ge "$fixt" ]; }
 n=0; ok=0; run_=0
 while IFS=$'\t' read -r grp fit model frac seed iter warmup bin how; do
   if [ ! -f "$run/results/fits/$fit.rds" ] || [ ! -f "$run/results/diag/${fit}_diagnostics.csv" ]; then   # not fitted yet (or still writing)
