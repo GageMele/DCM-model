@@ -8,8 +8,8 @@
 #  1. installs the fixed brms4.R in the binned run folder (atomic rename: running fits keep reading the old copy);
 #     fits that start from now on use the fixed script; the old copy is kept as brms4_v1.R
 #  2. submits MODE=post (2 CPUs, 64 GB, 4 h) for every binned fit that has finished fitting
-#     (rerun it later for fits that finish with the old script: bash 104_brms4_postfix.sh again; it skips nothing
-#      harmful, a rerun of post just overwrites that fit's yardstick and curve files)
+#     whose scores came from the old script: its fit job started before the fix was installed and no post rerun has
+#     finished since (18 Dec: reruns only those; run it again whenever more of the early-started fits finish)
 set -e
 root=/ibex/user/meleg/DCM_MODEL; cd "$root"
 run=$(cat logs/latest_brms4_bins_run.txt) || { echo "no binned brms4 run recorded"; exit 1; }
