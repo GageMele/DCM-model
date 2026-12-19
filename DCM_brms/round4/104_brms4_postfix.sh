@@ -10,6 +10,8 @@
 #  2. submits MODE=post (2 CPUs, 64 GB, 4 h) for every binned fit that has finished fitting
 #     whose scores came from the old script: its fit job started before the fix was installed and no post rerun has
 #     finished since (18 Dec: reruns only those; run it again whenever more of the early-started fits finish)
+#  19 Dec: a finished post rerun now counts by its "post done" line alone, and the fit start comes from R's own time stamp
+# DRY=1 bash 104_brms4_postfix.sh: only lists what would be rerun; add WHY=1 to see why each fit counts as stale
 set -e
 root=/ibex/user/meleg/DCM_MODEL; cd "$root"
 run=$(cat logs/latest_brms4_bins_run.txt) || { echo "no binned brms4 run recorded"; exit 1; }
@@ -712,19 +714,25 @@ if ! cmp -s "$run/brms4.R" "$run/brms4.R.new"; then
   mv -f "$run/brms4.R.new" "$run/brms4.R"; echo "installed fixed brms4.R (md5 92c36ea175d9841c8f905893cea5a3c3); old copy: brms4_v1.R"
 else rm -f "$run/brms4.R.new"; echo "fixed brms4.R already installed"; fi
 # Fix time = when the fixed script was first installed (brms4_v1.R is created at that moment). A fit's scores are
-# current when its fit job, or a later post rerun that finished ("post done"), started after that time.
+# current when a post rerun finished ("post done" in a post_<fit>_*.log; 104 installs the fix before it submits any
+# rerun, so every such log is post-fix), or when its fit job started after the fix time.
 fixt=$(stat -c %Y "$run/brms4_v1.R" 2>/dev/null || date +%s)
 echo "fix installed: $(date -u -d @$fixt '+%Y-%m-%d %H:%M UTC')"
-# job start = the first "date -u" line of its log (module messages from ibex_environment.sh can come before it)
-started_after() { local t; t=$(grep -m1 -E '^[A-Z][a-z]{2} [A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}' "$1" 2>/dev/null); [ -n "$t" ] || return 1
-  t=$(date -d "$t" +%s 2>/dev/null) || return 1; [ "$t" -ge "$fixt" ]; }
+# job start = the first time stamp R writes in the log ("YYYY-MM-DD HH:MM:SS ..."; module messages and the
+# locale-dependent "date -u" line are ignored)
+log_start() { local t; t=$(grep -m1 -oE '^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}' "$1" 2>/dev/null); [ -n "$t" ] || return 1
+  date -d "$t" +%s 2>/dev/null; }
+started_after() { local t; t=$(log_start "$1") || return 1; [ -n "$t" ] && [ "$t" -ge "$fixt" ]; }
 n=0; ok=0; run_=0
 while IFS=$'\t' read -r grp fit model frac seed iter warmup bin how; do
   if [ ! -f "$run/results/fits/$fit.rds" ] || [ ! -f "$run/results/diag/${fit}_diagnostics.csv" ]; then   # not fitted yet (or still writing)
     [ -e "$run/logs/$fit.log" ] && run_=$((run_+1)); continue; fi
   cur=0; [ -f "$run/results/diag/${fit}_gap.csv" ] && started_after "$run/logs/$fit.log" && cur=1
-  if [ $cur = 0 ]; then for f in "$run"/logs/post_${fit}_*.log; do [ -f "$f" ] && grep -q "post done" "$f" && started_after "$f" && cur=1; done; fi
+  if [ $cur = 0 ]; then for f in "$run"/logs/post_${fit}_*.log; do if [ -f "$f" ] && grep -q "post done" "$f"; then cur=1; fi; done; fi
+  if [ $cur = 0 ] && [ "${WHY:-0}" = 1 ]; then st=$(log_start "$run/logs/$fit.log" || true)
+    echo "  stale: $fit (fit log start $([ -n "$st" ] && date -u -d @$st '+%Y-%m-%d %H:%M UTC' || echo 'not found'); post logs: $(ls "$run"/logs/post_${fit}_*.log 2>/dev/null | wc -l))"; fi
   if [ $cur = 1 ]; then ok=$((ok+1)); continue; fi
+  if [ "${DRY:-0}" = 1 ]; then echo "would rerun: $fit"; n=$((n+1)); continue; fi
   if squeue -h -u "${USER:-$(whoami)}" -n dcm-b4b-post -o "%j %k" 2>/dev/null | grep -q " $fit\$"; then echo "post rerun already queued: $fit"; continue; fi
   idx=$(grep -n -P "^[^\t]*\t$fit\t" "$run/tasks_$grp.tsv" | cut -d: -f1)
   j=$(MODE=post sbatch --parsable --array="$idx" --cpus-per-task=2 --mem=64G --time=04:00:00 --job-name=dcm-b4b-post --comment="$fit" \

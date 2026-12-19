@@ -10,6 +10,8 @@
 #  2. submits MODE=post (2 CPUs, 64 GB, 4 h) for every binned fit that has finished fitting
 #     whose scores came from the old script: its fit job started before the fix was installed and no post rerun has
 #     finished since (18 Dec: reruns only those; run it again whenever more of the early-started fits finish)
+#  19 Dec: a finished post rerun now counts by its "post done" line alone, and the fit start comes from R's own time stamp
+# DRY=1 bash 104_brms4_postfix.sh: only lists what would be rerun; add WHY=1 to see why each fit counts as stale
 set -e
 root=/ibex/user/meleg/DCM_MODEL; cd "$root"
 run=$(cat logs/latest_brms4_bins_run.txt) || { echo "no binned brms4 run recorded"; exit 1; }
