@@ -11,4 +11,7 @@ sed -e 's#logs/latest_brms4_run.txt#logs/latest_brms4_bins_run.txt#g' -e 's#brms
 { cat p4s_install_head.sh brms4.R p4s_install_tail.sh; } | sed "s/__MD5__/$m/" > ../105_brms4_arstat.sh
 sed -e 's#logs/latest_brms4_run.txt#logs/latest_brms4_ar_run.txt#g' -e 's#brms round 4 progress#brms round 4 stationary-AR speed test progress#' -e 's#no brms4 run found#no stationary-AR brms4 run found#' \
   -e 's#dcm-b4|#dcm-b4s|#;s#"JOBID|dcm-b4"#"JOBID|dcm-b4s"#' -e 's#(no brms4 jobs#(no stationary-AR brms4 jobs#' ../99_brms4_status.sh > ../106_brms4_arstat_status.sh
+{ cat p4f_install_head.sh brms4.R p4f_install_tail.sh; } | sed "s/__MD5__/$m/" > ../107_brms4_final.sh
+sed -e 's#logs/latest_brms4_run.txt#logs/latest_brms4_final_run.txt#g' -e 's#brms round 4 progress#brms round 4 final-candidate progress#' -e 's#no brms4 run found#no final brms4 run found#' \
+  -e 's#dcm-b4|#dcm-b4f|#;s#"JOBID|dcm-b4"#"JOBID|dcm-b4f"#' -e 's#(no brms4 jobs#(no final brms4 jobs#' ../99_brms4_status.sh > ../108_brms4_final_status.sh
 echo "brms4.R md5 $m"
