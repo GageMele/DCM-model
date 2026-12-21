@@ -23,6 +23,8 @@
 #              FWHM and integrated excess (10-150 m) per Region with 90% intervals
 # MODE=subsets writes the cast subsets; DRY=1 checks data and Stan code; MODE=fit fits then runs post;
 # MODE=post reruns post on a saved fit; MODE=collate compares all finished fits (tables, plots, zip).
+# MODE=loo: leave-one-cast-out PSIS-LOO of a saved 1 m fit; MODE=rescue: builds the fit from the post-warm-up draws
+# CmdStan wrote before a fit hit the time limit, then runs post (RESCUE_MIN_DRAWS per chain, default 50).
 # Settings: MODEL, FIT_ID, FRAC (100), SEED, SUB_DIR, POOL (primary_p100_all), FAMILY (gaussian), CHAINS (4),
 # THREADS (per chain; threaded AR(1) code), ITER (total per chain), WARMUP, ADAPT_DELTA (0.95), TREEDEPTH (12),
 # CURVE_DRAWS (400), NREP (5), NEAR_KM ("2 5"), SAVE_DRAWS (1 = save curve draws), SUBSAMPLE_CASTS (tests only).

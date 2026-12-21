@@ -14,4 +14,6 @@ sed -e 's#logs/latest_brms4_run.txt#logs/latest_brms4_ar_run.txt#g' -e 's#brms r
 { cat p4f_install_head.sh brms4.R p4f_install_tail.sh; } | sed "s/__MD5__/$m/" > ../107_brms4_final.sh
 sed -e 's#logs/latest_brms4_run.txt#logs/latest_brms4_final_run.txt#g' -e 's#brms round 4 progress#brms round 4 final-candidate progress#' -e 's#no brms4 run found#no final brms4 run found#' \
   -e 's#dcm-b4|#dcm-b4f|#;s#"JOBID|dcm-b4"#"JOBID|dcm-b4f"#' -e 's#(no brms4 jobs#(no final brms4 jobs#' ../99_brms4_status.sh > ../108_brms4_final_status.sh
+{ sed 's#__TITLE__#109_brms4_loo.sh (21 Dec 2026): leave-one-cast-out PSIS-LOO for the finished 1 m brms fits (default: all-cast fits).#' p4t_head.sh; cat brms4.R p4t_mid.sh p4t_loo_tail.sh; } | sed "s/__MD5__/$m/" > ../109_brms4_loo.sh
+{ sed 's#__TITLE__#110_brms4_rescue.sh (21 Dec 2026): rescues 1 m brms fits stopped by the 14-day limit after warm-up (post-warm-up draws already on disk), then runs post. DRY=1 lists only; FITS="..." limits it; RESCUE_MIN_DRAWS (50).#' p4t_head.sh; cat brms4.R p4t_mid.sh p4t_rescue_tail.sh; } | sed "s/__MD5__/$m/" > ../110_brms4_rescue.sh
 echo "brms4.R md5 $m"

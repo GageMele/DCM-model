@@ -53,6 +53,8 @@ cat > "$run/brms4.R" <<'EOF_R'
 #              FWHM and integrated excess (10-150 m) per Region with 90% intervals
 # MODE=subsets writes the cast subsets; DRY=1 checks data and Stan code; MODE=fit fits then runs post;
 # MODE=post reruns post on a saved fit; MODE=collate compares all finished fits (tables, plots, zip).
+# MODE=loo: leave-one-cast-out PSIS-LOO of a saved 1 m fit; MODE=rescue: builds the fit from the post-warm-up draws
+# CmdStan wrote before a fit hit the time limit, then runs post (RESCUE_MIN_DRAWS per chain, default 50).
 # Settings: MODEL, FIT_ID, FRAC (100), SEED, SUB_DIR, POOL (primary_p100_all), FAMILY (gaussian), CHAINS (4),
 # THREADS (per chain; threaded AR(1) code), ITER (total per chain), WARMUP, ADAPT_DELTA (0.95), TREEDEPTH (12),
 # CURVE_DRAWS (400), NREP (5), NEAR_KM ("2 5"), SAVE_DRAWS (1 = save curve draws), SUBSAMPLE_CASTS (tests only).
@@ -594,6 +596,26 @@ if(MODE=="collate") {
             labs(x="Depth (m)",y="P(chl / surface > 1.5x)",colour="rows fitted",linetype="iterations",title=paste0(mo,": in-sample P(> 1.5x), all-cast fits, 1 m vs binned"),subtitle="points = observed share (1 m data)")+theme_minimal(base_size=11)
           gsave(g,sprintf("insample_bins_P1.5_%s_%s",mo,o))}}}
   }
+  # Leave-one-cast-out PSIS-LOO (MODE=loo): only fits to the same casts and rows are comparable
+  lo<-rd("_loo\\.csv$")
+  if(!is.null(lo)) {
+    lo<-merge(lo[,c("fit","casts","rows","draws","elpd_loo","se_elpd_loo","p_loo","looic","k_ok","k_bad","k_very_bad","minutes")],dg[,setdiff(KEY,c("hours","cpu_hours"))],by="fit")
+    lo<-lo[order(lo$frac,lo$seed,-lo$elpd_loo),];write.csv(lo,file.path(OUT_DIR,"loo_all_fits.csv"),row.names=FALSE)
+    cat("\n== leave-one-cast-out PSIS-LOO (1 m fits; unit = one cast, joint AR(1) density of its rows; higher elpd_loo is better;\n   only fits to the same casts are comparable; k_bad / k_very_bad = casts with Pareto k 0.7-1 / > 1, where PSIS is unreliable)\n")
+    print(lo[,c("model","label","seed","casts","draws","elpd_loo","se_elpd_loo","p_loo","looic","k_ok","k_bad","k_very_bad")],row.names=FALSE)
+    rg<-list()
+    for(g in split(lo,paste(lo$frac,lo$seed))){L<-list();P<-list()
+      for(f in g$fit){q<-file.path(FDIR[f],"loo",paste0(f,"_loo.rds"));w<-file.path(FDIR[f],"loo",paste0(f,"_loo_pointwise.csv"))
+        if(file.exists(q)&&file.exists(w)){L[[f]]<-readRDS(q);P[[f]]<-read.csv(w,stringsAsFactors=FALSE)}}
+      if(length(L)<2)next
+      cat(sprintf("\n   loo_compare, %s (elpd_diff against the best fit; |elpd_diff| > ~2 x se_diff is a clear difference):\n",if(g$frac[1]>=100)"all casts" else sprintf("%d%% of casts, subset %d",g$frac[1],g$seed[1])))
+      cmp<-loo::loo_compare(L);print(cmp[,c("elpd_diff","se_diff","elpd_loo","p_loo")],digits=4);best<-rownames(cmp)[1]
+      r<-do.call(rbind,lapply(names(P),function(f){a<-aggregate(elpd_loo~Region,P[[f]],sum);b<-aggregate(elpd_loo~Region,P[[best]],sum)
+        data.frame(group=if(g$frac[1]>=100)"all casts" else sprintf("%d%% s%d",g$frac[1],g$seed[1]),fit=f,Region=a$Region,elpd_diff=round(a$elpd_loo-b$elpd_loo[match(a$Region,b$Region)],1))}))
+      cat("   elpd_diff against",best,"by Region (sum over the Region's casts):\n");print(reshape(r[,c("fit","Region","elpd_diff")],idvar="fit",timevar="Region",direction="wide"),row.names=FALSE)
+      rg[[length(rg)+1]]<-r}
+    if(length(rg))write.csv(do.call(rbind,rg),file.path(OUT_DIR,"loo_region_all_fits.csv"),row.names=FALSE)
+  }
   sink();close(zz)
   zf<-file.path(OUT_DIR,"brms4_summary.zip");old<-setwd(OUT_DIR);on.exit(setwd(old))
   fl<-c(basename(sf),list.files(".",pattern="_all_fits\\.csv$"),file.path("plots",list.files("plots",pattern="\\.png$")))
@@ -646,6 +668,51 @@ meta<-data.frame(fit=FIT_ID,model=MODEL,frac=FRAC,seed=SEED,iter=as.integer(env(
 
 # ---------------------------------------------------------------- fit
 fit_file<-file.path(OUT_DIR,"fits",paste0(FIT_ID,".rds"))
+# sampler diagnostics, key parameters (written after a fit and after a rescue)
+write_fit_diag<-function(fit,secs,threads,chains,ctrl) {
+  np<-nuts_params(fit);sm<-posterior::summarise_draws(posterior::as_draws_array(fit),"mean",~quantile(.x,c(.05,.95)),"rhat","ess_bulk","ess_tail")
+  dg<-cbind(meta,threads=threads,chains=chains,hours=round(secs/3600,2),rows=nrow(train),casts=nlevels(train$cast_f),
+    max_rhat=round(max(sm$rhat[!grepl("^(lp__|lprior|r_|z_|zs_|Intercept|err)",sm$variable)],na.rm=TRUE),4),
+    min_ess_bulk=round(min(sm$ess_bulk[!grepl("^(lp__|lprior|r_|z_|zs_|Intercept|err)",sm$variable)],na.rm=TRUE)),min_ess_tail=round(min(sm$ess_tail[!grepl("^(lp__|lprior|r_|z_|zs_|Intercept|err)",sm$variable)],na.rm=TRUE)),
+    divergences=sum(np$Value[np$Parameter=="divergent__"]),treedepth_hits=sum(np$Value[np$Parameter=="treedepth__"]>=ctrl$max_treedepth),
+    mean_treedepth=round(mean(np$Value[np$Parameter=="treedepth__"]),2),mean_leapfrog=round(mean(np$Value[np$Parameter=="n_leapfrog__"])),mean_stepsize=signif(mean(np$Value[np$Parameter=="stepsize__"]),3))
+  write.csv(dg,file.path(OUT_DIR,"diag",paste0(FIT_ID,"_diagnostics.csv")),row.names=FALSE);print(dg,row.names=FALSE)
+  key<-sm[grepl("^(sd_|sds_|ar\\[1\\]$|nu$|b_Intercept$|b_sigma_Intercept$)",sm$variable),];names(key)[3:4]<-c("q05","q95")
+  write.csv(cbind(fit=FIT_ID,as.data.frame(key)),file.path(OUT_DIR,"diag",paste0(FIT_ID,"_params.csv")),row.names=FALSE)
+  print(as.data.frame(key[grepl("^(sd_|ar|nu)",key$variable),]),digits=3)
+  rm(sm,np);invisible(gc())
+}
+# ---------------------------------------------------------------- leave-one-cast-out PSIS-LOO (MODE=loo)
+# Rows inside a cast are AR(1)-correlated, so the unit left out is a whole cast: its log-likelihood is the joint
+# density of all its rows = sum of brms's row-wise conditional AR(1) log-likelihoods (brms form; checked against a
+# hand computation). The date offsets stay as fitted (other casts share each date). Writes diag/<fit>_loo.csv,
+# loo/<fit>_loo.rds (loo object) and loo/<fit>_loo_pointwise.csv (elpd, p_loo and Pareto k per cast).
+if(MODE=="loo") {
+  if(BIN>1||AR_FORM=="stat")stop("MODE=loo is implemented for 1 m fits with brms's AR form only")
+  fit<-readRDS(fit_file);t1<-proc.time()[["elapsed"]];dir.create(file.path(OUT_DIR,"loo"),showWarnings=FALSE)
+  cast<-factor(fit$data$cast_f);nd<-ndraws(fit);nch<-nchains(fit);ch<-as.integer(env("LOO_CHUNK","100"))
+  say(sprintf("LOO: %d casts, %d rows, %d draws (%d chains); unit left out = one cast (joint AR(1) density of its rows)",nlevels(cast),nrow(fit$data),nd,nch))
+  llc<-matrix(NA_real_,nd,nlevels(cast),dimnames=list(NULL,levels(cast)))
+  cores<-max(1L,as.integer(env("LOO_CORES",env("SLURM_CPUS_PER_TASK","1"))));chunks<-split(seq_len(nd),ceiling(seq_len(nd)/ch))
+  one<-function(i){ll<-log_lik(fit,draw_ids=i);x<-t(rowsum(t(ll),cast,reorder=TRUE));rm(ll);invisible(gc());x}
+  res<-if(cores>1)parallel::mclapply(chunks,one,mc.cores=cores,mc.preschedule=FALSE) else lapply(chunks,one)
+  bad<-vapply(res,function(x)!is.matrix(x),TRUE);if(any(bad))stop("log_lik failed in ",sum(bad)," chunks: ",paste(unique(vapply(res[bad],function(x)paste(as.character(x),collapse=" "),"")),collapse=" | "))
+  for(j in seq_along(chunks))llc[chunks[[j]],]<-res[[j]];rm(res);invisible(gc())
+  if(any(!is.finite(llc)))stop("non-finite cast log-likelihoods")
+  r_eff<-loo::relative_eff(exp(sweep(llc,2,apply(llc,2,max))),chain_id=rep(seq_len(nch),each=nd%/%nch))
+  lo<-loo::loo(llc,r_eff=r_eff,cores=1);k<-lo$diagnostics$pareto_k;e<-lo$estimates
+  reg<-tapply(as.character(fit$data$Region),cast,function(x)x[1])
+  pw<-data.frame(fit=FIT_ID,cast=levels(cast),Region=as.character(reg[levels(cast)]),rows=as.integer(table(cast)),
+    elpd_loo=lo$pointwise[,"elpd_loo"],p_loo=lo$pointwise[,"p_loo"],pareto_k=k)
+  write.csv(pw,file.path(OUT_DIR,"loo",paste0(FIT_ID,"_loo_pointwise.csv")),row.names=FALSE)
+  saveRDS(lo,file.path(OUT_DIR,"loo",paste0(FIT_ID,"_loo.rds")))
+  sm<-cbind(meta,casts=nlevels(cast),rows=nrow(fit$data),draws=nd,elpd_loo=round(e["elpd_loo",1],1),se_elpd_loo=round(e["elpd_loo",2],1),
+    p_loo=round(e["p_loo",1],1),looic=round(e["looic",1],1),k_ok=sum(k<=0.7),k_bad=sum(k>0.7&k<=1),k_very_bad=sum(k>1),minutes=round((proc.time()[["elapsed"]]-t1)/60,1))
+  write.csv(sm,file.path(OUT_DIR,"diag",paste0(FIT_ID,"_loo.csv")),row.names=FALSE)
+  print(lo);print(aggregate(cbind(elpd_loo,p_loo)~Region,pw,sum))
+  say(sprintf("LOO done in %.1f min: elpd_loo %.1f (se %.1f), p_loo %.1f, Pareto k > 0.7 for %d of %d casts",sm$minutes,e["elpd_loo",1],e["elpd_loo",2],e["p_loo",1],sum(k>0.7),length(k)))
+  quit(save="no")
+}
 if(MODE=="fit") {
   if(file.exists(fit_file))stop("fit exists: ",fit_file," (use MODE=post)")
   backend<-env("BACKEND","cmdstanr");threads<-as.integer(env("THREADS","4"));chains<-as.integer(env("CHAINS","4"))
@@ -659,17 +726,33 @@ if(MODE=="fit") {
   secs<-proc.time()[["elapsed"]]-t0
   invisible(posterior::as_draws_array(fit));saveRDS(fit,fit_file)
   say(sprintf("fitted in %.2f h; saved %s",secs/3600,fit_file))
-  np<-nuts_params(fit);sm<-posterior::summarise_draws(posterior::as_draws_array(fit),"mean",~quantile(.x,c(.05,.95)),"rhat","ess_bulk","ess_tail")
-  dg<-cbind(meta,threads=threads,chains=chains,hours=round(secs/3600,2),rows=nrow(train),casts=nlevels(train$cast_f),
-    max_rhat=round(max(sm$rhat[!grepl("^(lp__|lprior|r_|z_|zs_|Intercept|err)",sm$variable)],na.rm=TRUE),4),
-    min_ess_bulk=round(min(sm$ess_bulk[!grepl("^(lp__|lprior|r_|z_|zs_|Intercept|err)",sm$variable)],na.rm=TRUE)),min_ess_tail=round(min(sm$ess_tail[!grepl("^(lp__|lprior|r_|z_|zs_|Intercept|err)",sm$variable)],na.rm=TRUE)),
-    divergences=sum(np$Value[np$Parameter=="divergent__"]),treedepth_hits=sum(np$Value[np$Parameter=="treedepth__"]>=ctrl$max_treedepth),
-    mean_treedepth=round(mean(np$Value[np$Parameter=="treedepth__"]),2),mean_leapfrog=round(mean(np$Value[np$Parameter=="n_leapfrog__"])),mean_stepsize=signif(mean(np$Value[np$Parameter=="stepsize__"]),3))
-  write.csv(dg,file.path(OUT_DIR,"diag",paste0(FIT_ID,"_diagnostics.csv")),row.names=FALSE);print(dg,row.names=FALSE)
-  key<-sm[grepl("^(sd_|sds_|ar\\[1\\]$|nu$|b_Intercept$|b_sigma_Intercept$)",sm$variable),];names(key)[3:4]<-c("q05","q95")
-  write.csv(cbind(fit=FIT_ID,as.data.frame(key)),file.path(OUT_DIR,"diag",paste0(FIT_ID,"_params.csv")),row.names=FALSE)
-  print(as.data.frame(key[grepl("^(sd_|ar|nu)",key$variable),]),digits=3)
-  rm(sm,np);invisible(gc())
+  write_fit_diag(fit,secs,threads,chains,ctrl)
+} else if(MODE=="rescue") {
+  # A fit stopped by the time limit after warm-up: CmdStan has already written each chain's post-warm-up draws to
+  # fits/<fit>_csv/. Keep chains with at least RESCUE_MIN_DRAWS complete draws, cut them to the same length (the
+  # last, possibly half-written line is always dropped), store copies in fits/<fit>_csv/rescued/ with num_samples
+  # set to that length, read them like a finished fit, then run the post step as usual.
+  if(file.exists(fit_file))stop("fit exists: ",fit_file," (use MODE=post)")
+  threads<-as.integer(env("THREADS","4"));chains<-as.integer(env("CHAINS","4"))
+  ctrl<-list(adapt_delta=as.numeric(env("ADAPT_DELTA","0.95")),max_treedepth=as.integer(env("TREEDEPTH","12")))
+  csvdir<-file.path(OUT_DIR,"fits",paste0(FIT_ID,"_csv"));fs<-list.files(csvdir,pattern="\\.csv$",full.names=TRUE)
+  if(!length(fs))stop("no CmdStan CSV files in ",csvdir)
+  fs<-fs[order(file.mtime(fs),decreasing=TRUE)][seq_len(min(length(fs),chains))]   # the newest run's chain files
+  parts<-lapply(fs,function(f){l<-readLines(f,warn=FALSE);h<-which(!startsWith(l,"#"));if(length(h)<2)return(list(l=l,dl=integer(0)))
+    nc<-length(strsplit(l[h[1]],",",fixed=TRUE)[[1]]);dl<-h[-1];dl<-dl[lengths(strsplit(l[dl],",",fixed=TRUE))==nc];list(l=l,dl=head(dl,-1))})
+  n<-vapply(parts,function(p)length(p$dl),0L);kmin<-as.integer(env("RESCUE_MIN_DRAWS","50"));ok<-n>=kmin
+  say(sprintf("rescue %s: complete post-warm-up draws per chain file: %s",FIT_ID,paste(n,collapse=", ")))
+  if(!any(ok))stop(sprintf("no chain has %d post-warm-up draws yet (warm-up not finished?)",kmin))
+  k<-min(n[ok]);rd0<-file.path(csvdir,"rescued");dir.create(rd0,showWarnings=FALSE);rf<-file.path(rd0,basename(fs[ok]))
+  for(j in seq_along(rf)){p<-parts[ok][[j]];l<-p$l[seq_len(p$dl[k])];h<-grepl("^#\\s*num_samples = ",l);l[h]<-sub("= [0-9]+","= ",l[h]);l[h]<-paste0(l[h],k);writeLines(l,rf[j])}
+  say(sprintf("rescue: %d of %d chains kept, %d draws each (planned %d); copies in %s",sum(ok),length(fs),k,meta$iter-meta$warmup,rd0))
+  meta$iter<-meta$warmup+k
+  sv<-tryCatch(cmdstanr::read_cmdstan_csv(rf,variables="",sampler_diagnostics="")$metadata$stan_variables,error=function(e)NULL)
+  fit<-csv_to_brmsfit(rf,form,train,family_of(m),pri,stan_vars=if(is.null(sv))NULL else setdiff(sv,"zda"))
+  sf<-file.path(csvdir,"threaded_ar.stan");secs<-if(file.exists(sf))as.numeric(difftime(max(file.mtime(fs)),file.mtime(sf),units="secs")) else NA_real_
+  invisible(posterior::as_draws_array(fit));saveRDS(fit,fit_file)
+  say(sprintf("rescued fit saved %s (sampling ran %.1f h)",fit_file,secs/3600))
+  write_fit_diag(fit,secs,threads,sum(ok),ctrl)
 } else fit<-readRDS(fit_file)
 
 # ---------------------------------------------------------------- post: yardstick and typical curves
@@ -718,7 +801,7 @@ if(isTRUE(r)){ff<-file.path(OUT_DIR,"diag",paste0(FIT_ID,"_FAILED.txt"));if(file
 say(if(isTRUE(r))"done" else "fit saved but the post step failed: fix the script and rerun with MODE=post")
 EOF_R
 (cd "$run" && md5sum -c --quiet) <<SUMS || { echo "embedded brms4.R corrupted (bad download/upload?); nothing submitted"; exit 1; }
-92c36ea175d9841c8f905893cea5a3c3  brms4.R
+6416efc2449364c2a4dcc2c5bf88fdf4  brms4.R
 SUMS
 # task table: group, fit id, model, % of casts, subset seed, total iterations per chain, warm-up, bin width, bin method, AR form
 : > "$run/tasks.tsv"
