@@ -14,7 +14,10 @@ source $run/ibex_environment.sh
 source $run/settings.sh
 MODE=collate Rscript --vanilla $run/brms4_tools.R
 EOF_SLURM
-  j=$(sbatch --parsable "$run/collate_tools.slurm"); echo "collate (with the LOO table): job $j; when it has finished: cat $run/results/collate_summary.txt"; exit 0; fi
+  # wait for any LOO or rescue jobs still queued or running (squeue shows names cut to 8 characters, so ask by name)
+  deps=$(squeue -h -u "${USER:-$(whoami)}" -n dcm-b4-loo,dcm-b4-rescue -o "%i" 2>/dev/null | paste -sd: -)
+  j=$(sbatch --parsable ${deps:+--dependency=afterany:$deps} "$run/collate_tools.slurm")
+  echo "collate (with the LOO table): job $j${deps:+, starts after LOO/rescue jobs $deps}; when it has finished: cat $run/results/collate_summary.txt"; exit 0; fi
 fits=${FITS:-$(awk -F'\t' -v all="${ALL:-0}" '(all==1 || $4==100){print $2}' "$run/tasks.tsv")}
 n=0
 for fit in $fits; do
@@ -25,6 +28,6 @@ for fit in $fits; do
       --output="$run/logs/loo_${fit}_%j.log" "$run/tools.slurm")
   echo "LOO: $fit (job $j)"; n=$((n+1))
 done
-echo "LOO jobs submitted: $n (each a few hours: log-likelihood of every cast for every draw, then PSIS-LOO)"
-echo "Progress: squeue --me | grep loo ; logs: $run/logs/loo_<fit>_<job>.log"
+echo "LOO jobs submitted: $n (each about 10-30 min once running: log-likelihood of every cast for every draw, then PSIS-LOO)"
+echo "Progress: squeue --me -n dcm-b4-loo,dcm-b4-rescue ; logs: $run/logs/loo_<fit>_<job>.log"
 echo "When done: COLLATE=1 bash 109_brms4_loo.sh, then send $run/results/collate_summary.txt (LOO table near the end)"

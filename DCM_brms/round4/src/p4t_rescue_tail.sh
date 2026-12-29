@@ -19,4 +19,5 @@ while IFS=$'\t' read -r grp fit model frac seed iter warmup; do
 done < "$run/tasks.tsv"
 if [ "${DRY:-0}" = 1 ]; then echo "DRY=1: nothing submitted; $n fits would be rescued (run again without DRY=1 to submit)"; exit 0; fi
 echo "rescue jobs submitted: $n (each reads the saved draws, writes the fit and its diagnostics, then runs the usual post step)"
+echo "Progress: squeue --me -n dcm-b4-rescue (squeue cuts names to 8 characters, so grep rescue finds nothing)"
 echo "When done: bash 99_brms4_status.sh; LOO for rescued all-cast fits: bash 109_brms4_loo.sh"
