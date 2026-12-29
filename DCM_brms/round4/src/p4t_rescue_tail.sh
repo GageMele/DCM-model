@@ -17,5 +17,6 @@ while IFS=$'\t' read -r grp fit model frac seed iter warmup; do
       --output="$run/logs/rescue_${fit}_%j.log" "$run/tools.slurm")
   echo "rescue: $fit (job $j; post-warm-up draws per chain, about: $d)"; n=$((n+1))
 done < "$run/tasks.tsv"
+if [ "${DRY:-0}" = 1 ]; then echo "DRY=1: nothing submitted; $n fits would be rescued (run again without DRY=1 to submit)"; exit 0; fi
 echo "rescue jobs submitted: $n (each reads the saved draws, writes the fit and its diagnostics, then runs the usual post step)"
 echo "When done: bash 99_brms4_status.sh; LOO for rescued all-cast fits: bash 109_brms4_loo.sh"
