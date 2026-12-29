@@ -1,13 +1,16 @@
 #!/bin/bash
 # brms round 2 (6 Dec): the continuous model of chl / surface chl on ALL 1 m rows (no bins).
 # Student-t on log(chl_norm + 1), sigma by Region and depth, AR(1) residuals within each cast,
-# Region curves + dT and distance by Ocean + anchored date and cast effects with separate SDs for
-# the Red Sea and the Pacific (brms2.R header).
+# Region curves + dT and distance by Ocean + date and cast random depth profiles (6 anchored bumps,
+# SDs by Region: the round 14 winner G4r; round 15 showed MLD adds nothing) + a random profile per Pacific
+# cruise visit (round 17 model BC, +595 elpd over G4r in cross-validation) (brms2.R header).
 # Fits on 75% of casts, scores the 216 held-out casts (whole-profile elpd, 50% / 90% interval
 # coverage, surface fit, P(> 10x / 20x)), then saves the full posterior of the curves (typical cast,
 # P(chl / surface > k) for k = 1.1x ... 50x, predictive quantiles) by Region x 1 m depth, at own
 # distance and at 2 km. One Slurm job per model: 40 CPUs (4 chains x 10 threads), 192 GB, up to
-# 14 days. New folder brms2/run_<UTC>; reuses the environment of the brms round-1 run.
+# 14 days. brms cannot thread AR(1) models, so the threaded AR(1) code (src/p_thread.R) is used: same
+# model and log density as brms. Speed test (8 Dec, 114,136 rows): 10 threads per chain is 4.2x faster
+# than plain brms with one core per chain (76 vs 320 s per 1000 gradient steps). New folder brms2/run_<UTC>; reuses the environment of the brms round-1 run.
 # Options: MODELS="C1 C2" (C1 Student-t + AR(1), C2 Gaussian + AR(1), C3 Student-t without AR(1)); FINAL=1 fits all casts instead
 # (no held-out scoring); DRY_ONLY=1 checks without submitting.
 set -euo pipefail
@@ -29,8 +32,12 @@ cat > "$run/brms2.R" <<'EOF_R'
 #   C3  C1 without the AR(1) term (shows what linking neighbouring metres changes)
 # Mean (all models): sum-coded Region + Region depth curves + dT by Ocean (+ depth x dT) + log10
 # distance by Ocean (+ depth x distance) + date and cast effects anchored at 10 m (offset and slope
-# below 10 m, so every cast starts at ~1x at the surface), their SDs separate for the Red Sea and the
-# Pacific (round 12: one shared SD made Pacific bands too wide and Red Sea bands too narrow). No MLD term.
+# below 10 m, so every cast starts at ~1x at the surface). Effect shape (EFFECTS): bumps (default) = a
+# smooth random depth profile per date and cast from 6 anchored Gaussian bumps, one SD per bump (round 14),
+# or slope = offset + linear slope (rounds 12-13, whose spread is forced to be smallest at 80 m). SDs
+# separate by EFF_BY (Region, default since round 14, or Ocean). No MLD term.
+# CRUISE=1 (default since 9 Dec, mgcv round 17 model BC): plus a random profile per Region visit of a Pacific
+# cruise (same 6 bumps), which beat B by 595 elpd in cross-validation; curves for a new cast add a new cruise.
 # AR(1): brms ar(time = depth, gr = cast_f, p = 1): each row's residual carries a share (ar[1]) of the
 # residual of the metre above, so 29 m and 30 m are linked and the 1 m rows are not counted as
 # independent evidence.
@@ -42,8 +49,8 @@ cat > "$run/brms2.R" <<'EOF_R'
 #
 # Held-out scoring (validation and reserve casts, every 1 m row; the cast's date and cast effects are
 # new and integrated out, per posterior draw):
-#   elpd_cast  log predictive density of each cast's whole profile (Student-t / Gaussian with AR(1),
-#              2-D adaptive Gauss-Hermite over the new effects), on the chl_norm scale
+#   elpd_cast  log predictive density of each cast's whole profile (AR(1) included; new effects integrated
+#              out exactly for Gaussian, by Laplace + importance sampling for Student-t), chl_norm scale
 #   cov50, cov90  share of rows inside the central 50% / 90% predictive interval (from simulated new
 #              profiles, AR(1) included), also by depth band and Ocean
 #   brier15, rps, calib15/3/6  from the implied P(> 1.5x ... 6x); P(> 10x), P(> 20x) at 30-130 m
@@ -56,9 +63,9 @@ cat > "$run/brms2.R" <<'EOF_R'
 # saved as curves/<MODEL>_draws.rds (arrays draws x Region-depth x ...), with CSV summaries (posterior
 # mean and 90% interval) and plots. The saved fit (fits/<MODEL>.rds) allows any other summary.
 # Settings: MODEL, MODE, FINAL, TRAIN, THIN (1 = every metre; >1 only for tests), DATA_DIR, CTD_INPUT,
-# OUT_DIR, BACKEND (cmdstanr), CHAINS (4), THREADS (per chain, 4), ITER (2000), WARMUP (1000),
+# OUT_DIR, BACKEND (cmdstanr), CHAINS (4), THREADS (per chain, 4; for AR(1) models > 0 = threaded AR(1) code, 0 = plain brms), ITER (2000), WARMUP (1000),
 # ADAPT_DELTA (0.95), TREEDEPTH (12), SCORE_DRAWS (400), CURVE_DRAWS (400), NREP (5 simulated profiles
-# per cast and draw), NEAR_KM (2), SUBSAMPLE_CASTS (tests only).
+# per cast and draw), NEAR_KM (2), EFFECTS (bumps), EFF_BY (Region), BENCH (1 = time the fit and stop), TAG, IS_M (200), SUBSAMPLE_CASTS (tests only).
 options(warn=1,width=220)
 env<-function(n,d)Sys.getenv(n,d)
 DATA_DIR<-env("DATA_DIR","data");OUT_DIR<-env("OUT_DIR","brms2_results");CTD_INPUT<-env("CTD_INPUT","data/raw/CTD_NOAA_WHOI_KAUST.csv")
@@ -143,12 +150,23 @@ add_env<-function(d,tt,name) {
   say(sprintf("Matched %-32s rows %6d: %s",name,nrow(d),paste(cov,collapse=" | ")))
   d
 }
+# Cruise of each cast (round 17): DeepCTDID prefix of two letters + 4 digits (HA1305028 -> HA1305), else runs
+# of dates within an Ocean at most 10 days apart. cruise_g = one Region visit of one cruise.
+cruise_of<-function(d) {
+  id<-vapply(strsplit(as.character(d$cast_key),"\034",fixed=TRUE),function(z)if(length(z)>=3)z[3] else "",character(1))
+  out<-ifelse(grepl("^[A-Za-z]{2}[0-9]{4}",id),toupper(substr(id,1,6)),NA_character_)
+  dt<-as.Date(as.character(d$date));i<-is.na(out)
+  for(o in unique(as.character(d$Ocean[i]))){j<-which(i&as.character(d$Ocean)==o);u<-sort(unique(dt[j]));run<-cumsum(c(1,diff(as.numeric(u))>10))
+    st<-tapply(u,run,min);out[j]<-paste0("dates_from_",format(as.Date(st[as.character(run[match(dt[j],u)])],origin="1970-01-01"),"%Y-%m-%d"))}
+  out
+}
 features<-function(d) {
   d$chl_norm<-as.numeric(d$chl_norm);d$depth<-as.numeric(d$depth)
   d$ratio<-pmax(d$chl_norm+1,0.01);d$log_ratio<-log(d$ratio);d$log10_ratio<-log10(d$ratio)
   d$cat<-1L+as.integer(rowSums(outer(d$chl_norm,TH,">")))
   d$Region<-as.character(d$Region);d$Ocean<-as.character(d$Ocean);d$enso<-as.character(d$enso)
   d$date_g<-paste(d$Ocean,d$Region,as.character(d$date),sep=":");d$cast_g<-as.character(d$cast_key)
+  d$cruise_g<-paste(d$Ocean,d$Region,cruise_of(d),sep=":")
   d$depth_s<-(d$depth-80)/50
   d$mld<-as.numeric(d$MLD_temp_MIX);d$ldist<-as.numeric(d$log10_distance);d$dist<-10^d$ldist
   d$dml<-pmin(pmax(d$depth-d$mld,-100),140)           # depth relative to the MLD (spread model)
@@ -169,9 +187,23 @@ features<-function(d) {
 
 # ---------------------------------------------------------------- models
 RS<-paste0("Rs",2:8,collapse=" + ")   # sum-to-zero Region coding (8 regions)
+# Date and cast effects. EFFECTS=bumps (default): a smooth random depth profile per date and per cast,
+# 6 Gaussian bumps (centres BUMP_C, width BUMP_W m) times a10 (anchored at the surface), one SD per
+# bump (round 14). EFFECTS=slope: anchored offset a10 + slope a10_s (rounds 12-13). SDs separate for
+# each level of EFF_BY (Region, default since round 14, or Ocean).
+EFFECTS<-env("EFFECTS","bumps");EFF_BY<-env("EFF_BY","Region");BUMP_C<-c(30,55,80,105,130,155);BUMP_W<-20   # Region won round 14 (G4r)
+EFF<-if(EFFECTS=="bumps")paste0("e",seq_along(BUMP_C)) else c("a10","a10_s")
+if(!EFFECTS%in%c("bumps","slope")||!EFF_BY%in%c("Ocean","Region"))stop("EFFECTS must be bumps or slope, EFF_BY Ocean or Region")
+RE_TXT<-sprintf("+ (0 + %s || gr(date_f, by = %s)) + (0 + %s || gr(cast_f, by = %s))",paste(EFF,collapse=" + "),EFF_BY,paste(EFF,collapse=" + "),EFF_BY)
+# Cruise random profile (CRUISE=1, default; round 17 model BC): each Region visit of a Pacific cruise gets its own
+# 6-bump profile shift (covariates p1..p6 = the bumps on Pacific rows, 0 in the Red Sea, which has one cruise per Region).
+CRUISE<-env("CRUISE","1")=="1";if(CRUISE&&EFFECTS!="bumps")stop("CRUISE=1 needs EFFECTS=bumps")
+PCOL<-paste0("p",seq_along(BUMP_C));CRU_RE<-sprintf("(0 + %s || cruise_f)",paste(PCOL,collapse=" + "))
+PACIFIC<-c("NWHI","Samoa","Mariana","Hawiian","Equatorial","Pacific")
+IS_M<-as.integer(env("IS_M","200"))   # importance samples per cast and draw (Student-t held-out elpd)
 MU<-paste(RS,"+ s(depth, by = Region, k = 15, bs = 'cr') + s(dT, by = Ocean, k = 8, bs = 'ps', m = c(2, 1)) + s(depth, by = dT_RS, k = 10, bs = 'cr') + s(depth, by = dT_P, k = 10, bs = 'cr')",
   "+ s(ldist, by = Ocean, k = 5, bs = 'ps', m = c(2, 1)) + s(depth, by = ld_RS, k = 8, bs = 'cr') + s(depth, by = ld_P, k = 8, bs = 'cr')",
-  "+ (0 + a10 + a10_s || gr(date_f, by = Ocean)) + (0 + a10 + a10_s || gr(cast_f, by = Ocean))")   # effect SDs separate for Red Sea and Pacific
+  RE_TXT,if(CRUISE)paste("+",CRU_RE) else "")
 SIG<-paste("sigma ~",RS,"+ s(depth, by = Region, k = 8, bs = 'cr')")
 ARX<-" + ar(time = depth, gr = cast_f, p = 1)"
 P_C<-c("normal(0, 5)|b","student_t(3, 0, 2.5)|Intercept","student_t(3, 0, 1)|sd","student_t(3, 0, 2.5)|sds",
@@ -187,52 +219,68 @@ prep<-function(d,regs,oce) {
   d$Region<-factor(as.character(d$Region),levels=regs);d$Ocean<-factor(as.character(d$Ocean),levels=oce)
   for(k in seq_along(regs)[-1])d[[paste0("Rs",k)]]<-as.numeric(d$Region==regs[k])-as.numeric(d$Region==regs[1])
   rs<-as.character(d$Ocean)=="RedSea";d$dT_RS<-d$dT*rs;d$dT_P<-d$dT*!rs;d$ld_RS<-d$ldist*rs;d$ld_P<-d$ldist*!rs
-  d$date_f<-factor(d$date_g);d$cast_f<-factor(d$cast_g)
+  for(j in seq_along(BUMP_C))d[[paste0("e",j)]]<-d$a10*exp(-0.5*((d$depth-BUMP_C[j])/BUMP_W)^2)
+  d$date_f<-factor(d$date_g);d$cast_f<-factor(d$cast_g);d$cruise_f<-factor(d$cruise_g)
+  for(j in seq_along(BUMP_C))d[[PCOL[j]]]<-d[[paste0("e",j)]]*!rs
   d<-d[order(d$cast_g,d$depth),,drop=FALSE];d$pos<-ave(d$depth,d$cast_g,FUN=seq_along)   # row number within the cast (AR order)
   d
 }
 
 # ---------------------------------------------------------------- posterior pieces
 # Per draw: mean without random effects and without the AR term (eta), residual scale (sigma),
-# df (nu), AR coefficient (phi), and the variance of a new cast's anchored offset (a10) and slope
-# (a10_s) effects (date + cast, both new), per Ocean: va, vb are draws x Ocean, oc = Ocean of each row.
-re_var<-function(dm,oce,coef){V<-matrix(0,nrow(dm),length(oce),dimnames=list(NULL,oce))
-  for(o in oce)for(g in c("date_f","cast_f")){nm<-c(sprintf("sd_%s__%s:Ocean%s",g,coef,o),sprintf("sd_%s__%s",g,coef));nm<-nm[nm%in%colnames(dm)]
-    if(!length(nm))stop(sprintf("no SD found for %s %s in %s",g,coef,o));V[,o]<-V[,o]+as.numeric(dm[,nm[1]])^2}
+# df (nu), AR coefficient (phi), and V[draw, group, k] = variance (date + cast, both new) of a new
+# cast's effect on column k of Z (the effect columns EFF); grp = EFF_BY group of each row.
+clean<-function(x)gsub("[^A-Za-z0-9]","",x)
+re_var<-function(dm,levs,coef){V<-matrix(0,nrow(dm),length(levs));cn<-colnames(dm)
+  for(i in seq_along(levs))for(g in c("date_f","cast_f")){pre<-sprintf("sd_%s__%s",g,coef)
+    nm<-cn[startsWith(cn,paste0(pre,":"))&clean(sub("^[^:]*:","",cn))==clean(paste0(EFF_BY,levs[i]))];if(!length(nm))nm<-intersect(pre,cn)
+    if(!length(nm))stop(sprintf("no SD found for %s %s in %s",g,coef,levs[i]));V[,i]<-V[,i]+as.numeric(dm[,nm[1]])^2}
   V}
-draw_parts<-function(fit,m,nd,ids) {
-  vars<-posterior::variables(fit);oce<-levels(nd$Ocean)
-  dm<-posterior::as_draws_matrix(fit,variable=grep("^(sd_(date|cast)_f__|nu$|ar\\[1\\]$)",vars,value=TRUE))[ids,,drop=FALSE]
+# cruise = "known": the cast's cruise effect is in eta (held-out casts of cruises in the training data; a cruise
+# absent from training gets a new effect drawn per draw); "new": a new cruise, its variance added to V (Pacific).
+draw_parts<-function(fit,m,nd,ids,cruise="known") {
+  vars<-posterior::variables(fit);levs<-levels(nd[[EFF_BY]])
+  dm<-posterior::as_draws_matrix(fit,variable=grep("^(sd_(date|cast|cruise)_f__|nu$|ar\\[1\\]$)",vars,value=TRUE))[ids,,drop=FALSE]
   g<-function(v)if(v%in%colnames(dm))as.numeric(dm[,v]) else rep(0,length(ids))
-  list(eta=brms::posterior_linpred(fit,newdata=nd,re_formula=NA,dpar="mu",incl_autocor=FALSE,draw_ids=ids),
+  V<-array(0,c(length(ids),length(levs),length(EFF)));for(k in seq_along(EFF))V[,,k]<-re_var(dm,levs,EFF[k])
+  if(CRUISE&&cruise=="new"){pg<-which(levs%in%PACIFIC);for(k in seq_along(EFF)){v<-g(sprintf("sd_cruise_f__%s",PCOL[k]))^2;for(i in pg)V[,i,k]<-V[,i,k]+v}}
+  rf<-if(CRUISE&&cruise=="known")as.formula(paste("~",CRU_RE)) else NA
+  list(eta=brms::posterior_linpred(fit,newdata=nd,re_formula=rf,allow_new_levels=TRUE,sample_new_levels="gaussian",dpar="mu",incl_autocor=FALSE,draw_ids=ids),
     sigma=brms::posterior_linpred(fit,newdata=nd,re_formula=NA,dpar="sigma",transform=TRUE,draw_ids=ids),
     nu=if(m$family=="student")g("nu") else rep(Inf,length(ids)),phi=if(m$ar)g("ar[1]") else rep(0,length(ids)),
-    va=re_var(dm,oce,"a10"),vb=re_var(dm,oce,"a10_s"),oc=as.integer(nd$Ocean))
+    V=V,grp=as.integer(nd[[EFF_BY]]),Z=as.matrix(nd[,EFF,drop=FALSE]))
 }
 # Simulated new profiles for the casts in nd (sorted by cast and depth, nd$pos = row in cast):
 # for draw s, nrep replicates per cast; returns an (nrow(nd) x nrep) matrix of y.
 sim_profiles<-function(p,s,nd,nrep) {
-  n<-nrow(nd);ci<-as.integer(factor(nd$cast_g));C<-max(ci);co<-p$oc[match(seq_len(C),ci)]   # Ocean of each cast
-  b0<-matrix(rnorm(C*nrep),C)*sqrt(p$va[s,co]);b1<-matrix(rnorm(C*nrep),C)*sqrt(p$vb[s,co])
+  n<-nrow(nd);ci<-as.integer(factor(nd$cast_g));C<-max(ci);cg<-p$grp[match(seq_len(C),ci)]   # group of each cast
   eps<-matrix(if(is.finite(p$nu[s]))rt(n*nrep,p$nu[s]) else rnorm(n*nrep),n)*p$sigma[s,]
   e<-eps
   if(p$phi[s]!=0)for(k in 2:max(nd$pos)){i<-which(nd$pos==k);e[i,]<-p$phi[s]*e[i-1,,drop=FALSE]+eps[i,,drop=FALSE]}
-  p$eta[s,]+b0[ci,,drop=FALSE]*nd$a10+b1[ci,,drop=FALSE]*nd$a10_s+e
+  y<-p$eta[s,]+e
+  for(k in seq_along(EFF)){B<-matrix(rnorm(C*nrep),C)*sqrt(p$V[s,cg,k]);y<-y+B[ci,,drop=FALSE]*p$Z[,k]}
+  y
 }
-# log of the integral over a new cast's two effects of p(profile | effects), for one draw.
-# With AR(1) the residuals are transformed: r_t - phi r_(t-1), z_t - phi z_(t-1) (first row as is).
-cast_logint<-function(r,za,zb,sigma,nu,va,vb) {
-  ld<-function(e)if(is.finite(nu))dt(e,nu,log=TRUE) else dnorm(e,log=TRUE)
-  base<-function(res)sum(ld(res/sigma))-sum(log(sigma))
-  sa<-sqrt(va);sb<-sqrt(max(vb,1e-12));ba<-bb<-0
-  for(it in 1:8){e<-(r-ba*za-bb*zb)/sigma;w<-if(is.finite(nu))(nu+1)/(nu+e^2)/sigma^2 else 1/sigma^2
-    a11<-sum(w*za^2)+1/sa^2;a12<-sum(w*za*zb);a22<-sum(w*zb^2)+1/sb^2;c1<-sum(w*za*r);c2<-sum(w*zb*r);det<-a11*a22-a12^2
-    ba<-(a22*c1-a12*c2)/det;bb<-(a11*c2-a12*c1)/det}
-  l11<-sqrt(a22/det);l21<-(-a12/det)/l11;l22<-sqrt(max(a11/det-l21^2,1e-300))
-  lw<-numeric(49);k<-0
-  for(i in seq_along(GH7$x))for(j in seq_along(GH7$x)){k<-k+1;xi<-GH7$x[i];xj<-GH7$x[j];c0<-ba+l11*xi;c1<-bb+l21*xi+l22*xj
-    lw[k]<-base(r-c0*za-c1*zb)+dnorm(c0,0,sa,log=TRUE)+dnorm(c1,0,sb,log=TRUE)+log(GH7$w[i])+log(GH7$w[j])-dnorm(xi,log=TRUE)-dnorm(xj,log=TRUE)}
-  lse(lw)+log(l11*l22)
+# log p(profile) of one held-out cast for one draw, with its new effects b ~ N(0, diag(v)) integrated
+# out; r = residuals from eta, Z = effect columns (both AR-transformed: x_t - phi x_(t-1), first row
+# as is). Gaussian: exact (Woodbury). Student-t: Laplace mode and curvature, then importance sampling
+# with a multivariate t(4) proposal (IS_M draws).
+cast_logint<-function(r,Z,sigma,nu,v) {
+  n<-length(r);lsig<-sum(log(sigma));keep<-v>1e-12&colSums(Z^2)>0
+  ld0<-function(e)if(is.finite(nu))sum(dt(e,nu,log=TRUE)) else sum(dnorm(e,log=TRUE))
+  if(!any(keep))return(ld0(r/sigma)-lsig)
+  Z<-Z[,keep,drop=FALSE];v<-v[keep];K<-ncol(Z)
+  if(!is.finite(nu)){w<-1/sigma^2;H<-crossprod(Z*w,Z)+diag(1/v,K);R<-chol(H);u<-backsolve(R,crossprod(Z*w,r),transpose=TRUE)
+    return(-0.5*(n*log(2*pi)+2*lsig+sum(log(v))+2*sum(log(diag(R)))+sum(w*r^2)-sum(u^2)))}
+  b<-rep(0,K)
+  for(it in 1:12){e<-(r-Z%*%b)/sigma;w<-as.numeric((nu+1)/(nu+e^2))/sigma^2;H<-crossprod(Z*w,Z)+diag(1/v,K);b<-as.numeric(solve(H,crossprod(Z*w,r)))}
+  e<-as.numeric((r-Z%*%b)/sigma);w<-(nu+1)*(nu-e^2)/(nu+e^2)^2/sigma^2   # observed information at the mode
+  H2<-crossprod(Z*pmax(w,0),Z)+diag(1/v,K);R<-tryCatch(chol(H2),error=function(z)chol(H))
+  df<-4;X<-matrix(rnorm(K*IS_M),K)/rep(sqrt(rchisq(IS_M,df)/df),each=K);Bs<-b+backsolve(R,X)
+  E<-(r-Z%*%Bs)/sigma
+  lp<-colSums(dt(E,nu,log=TRUE))-lsig+colSums(dnorm(Bs,0,sqrt(v),log=TRUE))
+  lq<-lgamma((df+K)/2)-lgamma(df/2)-K/2*log(df*pi)+sum(log(diag(R)))-(df+K)/2*log1p(colSums(X^2)/df)
+  lse(lp-lq)-log(IS_M)
 }
 ar_tf<-function(x,first,phi){if(phi==0)return(x);y<-x-phi*c(0,x[-length(x)]);y[first]<-x[first];y}
 
@@ -247,7 +295,8 @@ score_set<-function(fit,m,hold,ids,set) {
       below[i]<-below[i]+rowSums(Y<sub$log_ratio);for(j in seq_along(cuts))exc[i,j]<-exc[i,j]+rowSums(Y>cuts[j])
       r<-sub$log_ratio-p$eta[s,]
       for(c in names(sc)){k<-sc[[c]];f<-sub$pos[k]==1
-        ll[match(c,names(cs)),s]<-cast_logint(ar_tf(r[k],f,p$phi[s]),ar_tf(sub$a10[k],f,p$phi[s]),ar_tf(sub$a10_s[k],f,p$phi[s]),p$sigma[s,k],p$nu[s],p$va[s,p$oc[k[1]]],p$vb[s,p$oc[k[1]]])}
+        Zk<-matrix(apply(p$Z[k,,drop=FALSE],2,ar_tf,first=f,phi=p$phi[s]),nrow=length(k))
+        ll[match(c,names(cs)),s]<-cast_logint(ar_tf(r[k],f,p$phi[s]),Zk,p$sigma[s,k],p$nu[s],p$V[s,p$grp[k[1]],])}
     }
   }
   tot<-length(ids)*NREP;pit<-below/tot;P<-exc/tot
@@ -275,7 +324,7 @@ curve_draws<-function(fit,m,pool,ids) {
   S<-length(ids);eta<-matrix(NA_real_,S,length(G));exc<-array(NA_real_,c(S,length(G),length(KGRID)));qnt<-array(NA_real_,c(S,length(G),length(QP)))
   lk<-log(KGRID);ord<-order(gi);gs<-split(seq_along(gi),gi)
   for(ch in split(seq_len(S),ceiling(seq_len(S)/50))) {   # 50 draws at a time (memory)
-    p<-draw_parts(fit,m,pool,ids[ch])
+    p<-draw_parts(fit,m,pool,ids[ch],cruise="new")
     for(a in seq_along(ch)){s<-ch[a]
       eta[s,]<-as.numeric(rowsum(p$eta[a,],gi,reorder=TRUE))/cnt
       Y<-sim_profiles(p,a,pool,NREP)
@@ -297,6 +346,70 @@ curve_csv<-function(cd,label) {
   list(ty=ty,ex=ex,qn=qn)
 }
 
+# ---------------------------------------------------------------- threaded AR(1)
+# brms will not split a chain across threads (reduce_sum) for a model with ar() on a Gaussian or
+# Student-t family ("Threading is not supported for this ARMA model", brms 2.23). The AR(1) here is
+# brms's default form (cov = FALSE): each row's mean gets ar[1] x the residual of the metre above in the
+# same cast. That only needs whole casts inside one slice, so: take brms's threaded code for the model
+# WITHOUT ar(), make reduce_sum slice over casts instead of rows, and add the AR term inside each slice.
+# The ar declaration and any prior on it are copied from brms's own code for the AR model, so the log
+# density is identical (checked to 1e-6 on a test model). The draws go into an empty brmsfit of the AR
+# model, so everything downstream (draw names, posterior_epred, scoring) is unchanged.
+thread_ar_code<-function(code,code_ar) {
+  sub1<-function(pat,rep,x){if(!grepl(pat,x,fixed=TRUE))stop("threaded AR: pattern not found: ",pat);sub(pat,rep,x,fixed=TRUE)}
+  la<-strsplit(code_ar,"\n")[[1]];decl<-grep("\\[Kar\\] ar;",la,value=TRUE);if(length(decl)!=1)stop("threaded AR: ar declaration not found")
+  decl<-sub("[Kar]","[1]",decl,fixed=TRUE);arpr<-grep("lprior \\+= .*\\(ar \\|",la,value=TRUE)
+  # Stan's old "int[] x" argument syntax (brms < 2.21) is rejected by CmdStan >= 2.33; write the new
+  # "array[] int x" form throughout so the code compiles with either brms version.
+  code<-gsub("(^|[(, ])int\\[\\] ","\\1array[] int ",code)
+  code<-gsub("\n(\\s+)int ([A-Za-z_][A-Za-z0-9_]*)\\[([^]]+)\\]( =|;)","\n\\1array[\\3] int \\2\\4",code)
+  code<-sub1("real partial_log_lik_lpmf(array[] int seq, int start, int end, data vector Y,",
+    "real partial_log_lik_lpmf(array[] int seq, int cstart, int cend, vector ar, data array[] int cast_start, data array[] int cast_end, data array[] int cast_first, data vector Y,",code)
+  code<-sub1("    real ptarget = 0;\n    int N = end - start + 1;","    real ptarget = 0;\n    int start = cast_start[cstart];\n    int end = cast_end[cend];\n    int N = end - start + 1;",code)
+  m<-regexpr("\n    ptarget \\+= [a-z_]+_lpdf\\(Y\\[start:end\\]",code);if(m<0)stop("threaded AR: likelihood line not found")
+  code<-paste0(substr(code,1,m-1),"\n    {\n      vector[N] err = Y[start:end] - mu;\n      for (n in 2:N) {\n        if (cast_first[n + start - 1] == 0) mu[n] += ar[1] * err[n - 1];\n      }\n    }",substring(code,m))
+  code<-sub1("  int<lower=1> N;  // total number of observations\n","  int<lower=1> N;  // total number of observations\n  int<lower=1> Ncast;  // casts (rows sorted by cast, then depth)\n  array[Ncast] int cast_start;\n  array[Ncast] int cast_end;\n  array[N] int cast_first;  // 1 on the first row of each cast\n",code)
+  code<-sub1("transformed data {\n","transformed data {\n  array[Ncast] int seq_cast = sequence(1, Ncast);\n",code)
+  code<-sub1("\nparameters {\n",paste0("\nparameters {\n",decl,"\n"),code)
+  lp<-"  real lprior = 0;  // prior contributions to the log posterior\n"
+  if(length(arpr))code<-sub1(lp,paste0(lp,paste(arpr,collapse="\n"),"\n"),code)
+  sub1("target += reduce_sum(partial_log_lik_lpmf, seq, grainsize, Y,","target += reduce_sum(partial_log_lik_lpmf, seq_cast, grainsize, ar, cast_start, cast_end, cast_first, Y,",code)
+}
+cast_data<-function(g){g<-as.character(g);n<-length(g);first<-c(TRUE,g[-1]!=g[-n]);if(any(duplicated(g[first])))stop("threaded AR: rows must be sorted by cast")
+  s<-which(first);list(Ncast=length(s),cast_start=s,cast_end=c(s[-1]-1L,n),cast_first=as.integer(first))}
+# Read CmdStan CSV files into a brmsfit of form (with ar()), keeping the same Stan variables brms keeps
+# (brms:::exclude_pars drops the z_ helpers, centred intercepts, etc.). brms's reader is the one brms uses after
+# every cmdstanr fit. Fallback: rstan's reader, on copies whose true/false header values are rewritten as 1/0
+# (CmdStan >= 2.33 writes words there, which rstan 2.32 cannot parse).
+csv_to_brmsfit<-function(files,form,data,family,prior,stan_vars=NULL) {
+  fit<-brms::brm(form,data=data,family=family,prior=prior,empty=TRUE)
+  keep<-if(is.null(stan_vars))NULL else tryCatch(setdiff(stan_vars,brms:::exclude_pars(fit)),error=function(e)stan_vars[!grepl("^(z_|zs_)",stan_vars)])
+  sf<-tryCatch(brms:::read_csv_as_stanfit(files,variables=keep),error=function(e){
+    say("brms CSV reader failed (",conditionMessage(e),"); using rstan::read_stan_csv")
+    fx<-file.path(tempdir(),paste0("rs_",basename(files)))
+    for(i in seq_along(files)){l<-readLines(files[i]);h<-startsWith(l,"#");l[h]<-sub("= true( \\(Default\\))?$","= 1\\1",sub("= false( \\(Default\\))?$","= 0\\1",l[h]));writeLines(l,fx[i])}
+    rstan::read_stan_csv(fx)})
+  fit$fit<-sf;brms::rename_pars(fit)
+}
+# Fit the AR model with threads; returns a brmsfit of form (with ar()) holding the draws.
+fit_threaded_ar<-function(form,form_no,data,family,prior,threads,chains,iter,warmup,control,out_dir,backend="cmdstanr",seed=1234) {
+  thr<-brms::threading(threads)
+  code<-thread_ar_code(brms::make_stancode(form_no,data=data,family=family,prior=prior,threads=thr),brms::make_stancode(form,data=data,family=family,prior=prior))
+  writeLines(code,file.path(out_dir,"threaded_ar.stan"))
+  sd<-c(unclass(brms::make_standata(form_no,data=data,family=family,prior=prior,threads=thr)),cast_data(data$cast_f))
+  # brms sets grainsize in rows (N / (2 x threads)); here reduce_sum slices casts, so count casts instead
+  sd$grainsize<-max(1L,as.integer(ceiling(sd$Ncast/(2*threads))))
+  if(backend=="cmdstanr") {
+    mod<-cmdstanr::cmdstan_model(cmdstanr::write_stan_file(code,dir=out_dir),cpp_options=list(stan_threads=TRUE))
+    fc<-mod$sample(data=sd,chains=chains,parallel_chains=chains,threads_per_chain=threads,iter_warmup=warmup,iter_sampling=iter-warmup,
+      adapt_delta=control$adapt_delta,max_treedepth=control$max_treedepth,init=0,seed=seed,refresh=20,output_dir=out_dir)
+    csv_to_brmsfit(fc$output_files(),form,data,family,prior,stan_vars=fc$metadata()$stan_variables)
+  } else {
+    fit<-brms::brm(form,data=data,family=family,prior=prior,empty=TRUE)
+    fit$fit<-rstan::stan(model_code=code,data=sd,chains=chains,cores=chains,iter=iter,warmup=warmup,init=0,seed=seed,refresh=0,control=control)
+    brms::rename_pars(fit)
+  }
+}
 
 # ---------------------------------------------------------------- plots
 OCEAN<-list(pacific=c("Samoa","Mariana","Equatorial","NWHI","Hawiian"),redsea=c("North RS","Central RS","South RS"))
@@ -376,7 +489,9 @@ say("training chl / surface at 30-130 m by Region (median, 99%, max):",paste(spr
 form<-make_formula(m);pri<-make_prior(P_C)
 if(env("DRY","0")=="1") {
   for(id in names(MODELS)){code<-brms::make_stancode(make_formula(MODELS[[id]]),data=train,family=family_of(MODELS[[id]]),prior=pri)
-    say(sprintf("Stan code OK: %-3s %4d lines | %s",id,length(strsplit(code,"\n")[[1]]),MODELS[[id]]$what))}
+    say(sprintf("Stan code OK: %-3s %4d lines | %s",id,length(strsplit(code,"\n")[[1]]),MODELS[[id]]$what))
+    if(MODELS[[id]]$ar){tc<-thread_ar_code(brms::make_stancode(make_formula(modifyList(MODELS[[id]],list(ar=FALSE))),data=train,family=family_of(MODELS[[id]]),prior=pri,threads=threading(2)),code)
+      cd<-cast_data(train$cast_f);say(sprintf("   threaded AR(1) code OK: %d lines, reduce_sum over %d casts",length(strsplit(tc,"\n")[[1]]),cd$Ncast))}}
   print(form);print(pri)
   for(p in c("cmdstanr","priorsense","ggplot2"))say(p,"installed:",requireNamespace(p,quietly=TRUE))
   if(requireNamespace("cmdstanr",quietly=TRUE)){if(nzchar(env("CMDSTAN","")))cmdstanr::set_cmdstan_path(env("CMDSTAN",""));say("CmdStan",as.character(cmdstanr::cmdstan_version()))}
@@ -394,10 +509,31 @@ if(MODE=="fit") {
   args<-list(formula=form,data=train,family=family_of(m),prior=pri,backend=backend,chains=chains,cores=chains,
     iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),init=0,seed=1234,refresh=20,
     control=list(adapt_delta=as.numeric(env("ADAPT_DELTA","0.95")),max_treedepth=as.integer(env("TREEDEPTH","12"))))
-  if(backend=="cmdstanr"){if(threads>0)args$threads<-threading(threads)
-    args$output_dir<-file.path(OUT_DIR,"fits",paste0(MODEL,"_csv"));dir.create(args$output_dir,showWarnings=FALSE)}
-  fit<-do.call(brm,args);rm(args)
+  TAG<-env("TAG","");csvdir<-file.path(OUT_DIR,"fits",paste0(MODEL,TAG,"_csv"));dir.create(csvdir,showWarnings=FALSE)
+  # AR(1) models cannot use brms's own threading: THREADS > 0 uses the threaded AR(1) code (p_thread.R),
+  # THREADS = 0 plain brms with one core per chain.
+  thr_ar<-m$ar&&threads>0
+  say(sprintf("fit %s: %d chains, %s",MODEL,chains,if(thr_ar)sprintf("threaded AR(1) code, %d threads per chain",threads) else if(threads>0)sprintf("brms threading, %d threads per chain",threads) else "plain brms, one core per chain"))
+  if(thr_ar) {
+    fit<-fit_threaded_ar(form,make_formula(modifyList(m,list(ar=FALSE))),train,family_of(m),pri,threads,chains,args$iter,args$warmup,args$control,csvdir,backend=backend);rm(args)
+  } else {
+    if(backend=="cmdstanr"){if(threads>0)args$threads<-threading(threads);args$output_dir<-csvdir}
+    fit<-do.call(brm,args);rm(args)
+  }
   secs<-proc.time()[["elapsed"]]-t0
+  if(env("BENCH","0")=="1") {   # speed test: seconds per 1000 gradient evaluations (leapfrog steps), then stop
+    # Read straight from the CmdStan CSV files (same for both setups): elapsed warm-up / sampling time per chain,
+    # and the leapfrog steps of the saved (post-warm-up) draws, so time and steps come from the same phase.
+    cf<-list.files(csvdir,"\\.csv$",full.names=TRUE)
+    tm<-t(sapply(cf,function(f){l<-readLines(f);h<-l[startsWith(l,"#")]
+      g<-function(w)as.numeric(sub("^#\\s*(Elapsed Time:)?\\s*([0-9.eE+-]+) seconds.*$","\\2",grep(paste0("seconds \\(",w,"\\)"),h,value=TRUE)[1]))
+      d<-utils::read.csv(text=l[!startsWith(l,"#")]);c(warm=g("Warm-up"),samp=g("Sampling"),lf=sum(d$n_leapfrog__),depth=mean(d$treedepth__))}))
+    b<-data.frame(model=MODEL,setup=if(thr_ar)"threaded AR(1)" else "plain brms",threads_per_chain=max(threads,1),chains=chains,cpus=suppressWarnings(as.integer(env("SLURM_CPUS_PER_TASK","NA"))),
+      node=Sys.info()[["nodename"]],cpu=tryCatch(sub("^.*:\\s*","",grep("^model name",readLines("/proc/cpuinfo"),value=TRUE)[1]),error=function(e)NA),rows=nrow(train),casts=nlevels(train$cast_f),iter=as.integer(env("ITER","2000")),warmup=as.integer(env("WARMUP","1000")),csv_files=nrow(tm),
+      wall_min=round(secs/60,1),warmup_min_mean=round(mean(tm[,"warm"])/60,1),sampling_min_mean=round(mean(tm[,"samp"])/60,1),
+      leapfrog_per_chain=round(mean(tm[,"lf"])),mean_treedepth=round(mean(tm[,"depth"]),2),sec_per_1000_leapfrog=round(1000*sum(tm[,"samp"])/sum(tm[,"lf"]),2))
+    write.csv(b,file.path(OUT_DIR,"diag",paste0(MODEL,"_bench",TAG,".csv")),row.names=FALSE);say("BENCH");print(b,row.names=FALSE);quit(save="no")
+  }
   invisible(posterior::as_draws_array(fit));saveRDS(fit,fit_file)
   say(sprintf("fitted in %.1f h; saved %s",secs/3600,fit_file))
   np<-nuts_params(fit);sm<-posterior::summarise_draws(posterior::as_draws_array(fit),"rhat","ess_bulk","ess_tail")
@@ -406,7 +542,7 @@ if(MODE=="fit") {
     min_ess_bulk=round(min(sm$ess_bulk,na.rm=TRUE)),min_ess_tail=round(min(sm$ess_tail,na.rm=TRUE)),
     divergences=sum(np$Value[np$Parameter=="divergent__"]),treedepth_hits=sum(np$Value[np$Parameter=="treedepth__"]>=as.integer(env("TREEDEPTH","12"))))
   write.csv(dg,file.path(OUT_DIR,"diag",paste0(MODEL,"_diagnostics.csv")),row.names=FALSE);print(dg,row.names=FALSE)
-  key<-c(intersect(c("ar[1]","nu","b_Intercept","b_sigma_Intercept"),sm$variable),grep("^sd_(date|cast)_f__",sm$variable,value=TRUE))
+  key<-c(intersect(c("ar[1]","nu","b_Intercept","b_sigma_Intercept"),sm$variable),grep("^sd_(date|cast|cruise)_f__",sm$variable,value=TRUE))
   print(as.data.frame(posterior::summarise_draws(posterior::as_draws_array(fit,variable=key))),digits=3)
   write.csv(as.data.frame(sm[order(-sm$rhat),][1:min(30,nrow(sm)),]),file.path(OUT_DIR,"diag",paste0(MODEL,"_worst_rhat.csv")),row.names=FALSE)
   rm(sm,np);invisible(gc())
@@ -456,7 +592,7 @@ r<-tryCatch({
 say(if(isTRUE(r))"done" else "fit saved but scoring or curves failed: fix the script and rerun with MODE=score")
 EOF_R
 (cd "$run" && md5sum -c --quiet) <<SUMS || { echo "embedded brms2.R corrupted (bad download/upload?); nothing submitted"; exit 1; }
-a22c0355e9bff22ca52b8abdff90d7d4  brms2.R
+95847f9b24d4c815d35182cca040035b  brms2.R
 SUMS
 for m in $models; do
 cat > "$run/fit_$m.slurm" <<EOF_SLURM
